@@ -1,0 +1,298 @@
+﻿# Dolby Vision Converter --- Existing PowerShell Conversion Pipeline
+
+## 1. Authority and scope
+
+This document records the behavior of `script/convert-dv.ps1` as inspected in this repository. That script is authoritative for the existing workflow. It describes observed PowerShell behavior, including limitations; it is not the design contract for the C# implementation.
+
+The later sections titled **Target C# design** distinguish agreed future requirements from current behavior. Do not infer that those capabilities exist in the PowerShell script.
+
+## 2. Purpose and invocation
+
+The script converts a folder containing exactly one MKV to a sibling file named `<source basename>_P8.mkv`. It recognizes Dolby Vision Profile 7 FEL, Profile 7 MEL, and Profile 8 source RPUs. Profile 7 routes to MEL or FEL processing; Profile 8 skips the P7 demux and P7-to-P8 RPU conversion path.
+
+Invocation:
+
+```powershell
+.\convert-dv.ps1 "<FilmFolder>"
+.\convert-dv.ps1 "<FilmFolder>" -v
+```
+
+The mandatory positional parameter is `FilmFolder`; `-v` enables additional full video frame scans. CQ, preset, thread count and sample size are script settings, not command-line parameters.
+
+## 3. Tools and settings in the script
+
+| Tool | How the script resolves it / use |
+|---|---|
+| `dovi_tool.exe` | `<script directory>\dovi_tool.exe`; RPU extraction, inspection, demux, conversion and injection. |
+| `ffmpeg.exe` | Resolved from `PATH`; stream extraction, encoding and VUI tagging. |
+| `ffprobe.exe` | Resolved from `PATH`; optional frame counts and final elementary-stream metadata checks. |
+| `vspipe.exe` | `%APPDATA%\Python\Python313\Scripts\vspipe.exe`; FEL graph execution. |
+| `mkvmerge.exe` | `C:\Program Files\MKVToolNix\mkvmerge.exe`; final MKV construction. |
+| VapourSynth / FFMS2 / FelBaker | Imported or invoked by the generated FEL Python script; these components are not independently preflighted. |
+
+Script settings: `$CQ = 22`, `$NVENCPreset = "p7"`, `$VapourThreads = 8`, `$RpuSampleFrames = 1440`, and `$KeepIntermediates = $false`. The script enables Windows system sleep prevention while allowing display sleep.
+
+The script checks the configured dovi_tool, vspipe and mkvmerge files exist, and resolves FFmpeg/FFprobe commands. It does not verify VapourSynth, FFMS2 or FelBaker imports/plugins before conversion.
+
+## 4. Work directory, naming and checkpoint files
+
+For source `<basename>.mkv`, output is `<FilmFolder>\<basename>_P8.mkv`. The work directory is:
+
+```text
+<script directory>\Conversion\FEL_Work\<basename>\
+```
+
+It contains `conversion.checkpoint.json` and the intermediates below. Paths are derived from the script location, not from a configurable application settings file.
+
+The checkpoint contains `Version = 1`, source full path, source length, last-write UTC, CQ, NVENC preset, VapourSynth thread count, `CompletedCommands`, and `CompletedActions`. A new run writes JSON to a temporary sibling path and moves it to the checkpoint path. The script does not store per-step states, validation levels/results, module versions, output fingerprints, or failure/interruption details.
+
+### Current recovery rules
+
+- An existing per-film work directory selects Recovery mode. If its checkpoint is missing or unreadable, the script stops without automatically modifying that work directory.
+- Recovery requires source path, length, last-write UTC, CQ, preset and thread count to match. A mismatch stops the run; it does not automatically invalidate/rebuild the work directory.
+- A native command identity is SHA-256 over the executable path, a newline, then newline-separated arguments. For a command with an inferred output path, recovery reuses it only when that hash is in `CompletedCommands` and the output exists and is non-empty.
+- Otherwise, the inferred output is removed if present, and the command is rerun. Existence and non-zero length are the reuse test; they do not prove semantic completeness.
+- The command-output helper recognizes the `-o` argument, and treats the last non-option argument as output for FFmpeg. It special-cases `dovi_tool demux`, which has no single inferred output.
+- Demux reuse requires the `demux-bl-el` action marker plus non-empty `BL.hevc` and `EL.hevc`. Other action markers include `encode-video`, `p8-source-encode`, and `conversion-success`.
+- Most validations are performed again as control reaches the relevant stage; the checkpoint does not record their level or result.
+
+The script refuses an existing final MKV only when there is no existing per-film work directory. If the directory exists and the checkpoint matches, a later mux command can remove an existing output before rerunning it. Thus, the script does not unconditionally protect an existing `_P8.mkv`.
+
+## 5. Exact ten-step workflow
+
+All steps run sequentially. Steps 1–3 and 6–10 are common to the supported modes; Steps 4–5 apply only to Profile 7 MEL/FEL. Profile 8 takes a separate copy action after Step 3 and skips Steps 4–5. Details of that action and its interaction with Step 6 are called out below.
+
+### Step 1 — Extracting short RPU sample (all supported modes)
+
+Command:
+
+```text
+dovi_tool extract-rpu -i <source.mkv> -o <work>\RPU_sample.bin -l 1439
+```
+
+The limit is inclusive, so it requests 1,440 frames. The script checks that the sample file exists, then runs `dovi_tool info -i <work>\RPU_sample.bin -s`. A successful info exit and matching text selects `FEL` for `Profile: 7 (FEL)`, `MEL` for `Profile: 7 (MEL)`, or `P8` for Profile 8. Any other result fails as unsupported/unrecognized. The sample identifies the mode; it is not a full-source validation.
+
+### Step 2 — Extracting complete RPU (all modes)
+
+Command:
+
+```text
+dovi_tool extract-rpu -i <source.mkv> -o <work>\RPU_P7.bin
+```
+
+The output is checked for existence. `dovi_tool info -i <work>\RPU_P7.bin -s` must succeed and include a parseable `Frames: N` value, stored as `OriginalFrames`. Despite the filename, this step also runs for Profile 8 sources.
+
+### Step 3 — Extracting HEVC video stream (all modes)
+
+Command:
+
+```text
+ffmpeg.exe -hide_banner -y -i <source.mkv> -map 0:v:0 -c:v copy -bsf:v hevc_mp4toannexb -f hevc <work>\source.hevc
+```
+
+The output must exist and be non-empty through the native-command wrapper, then is checked for existence by the step.
+
+For Profile 8, the script next copies `source.hevc` to `encoded.hevc` and records action `p8-source-encode`. Steps 4–5 are skipped. However, Step 6 checks the distinct `encode-video` marker; absent that marker it deletes `encoded.hevc` and runs the Profile 8 FFmpeg encode described in Step 6. Therefore, on an ordinary new Profile 8 conversion, the copy is discarded and the stream is encoded. This is the behavior in the current script, despite the nearby comment saying the P8 source is encoded directly.
+
+### Step 4 — Demuxing BL and EL (Profile 7 MEL/FEL only)
+
+In the work directory:
+
+```text
+dovi_tool demux <work>\source.hevc
+```
+
+The script first removes prior BL/EL files when it cannot reuse the checkpointed pair. It checks both outputs exist, marks `demux-bl-el`, and saves the checkpoint. On reuse, the action marker and both non-empty outputs are required. It checks both files again. With `KeepIntermediates = false`, it then deletes `source.hevc`. No content-level BL/EL validation is performed.
+
+### Step 5 — Converting RPU from P7 to P8 (Profile 7 MEL/FEL only)
+
+Commands, in order:
+
+```text
+dovi_tool inject-rpu -i <work>\BL.hevc -r <work>\RPU_P7.bin -o <work>\P7_BL_RPU.hevc
+dovi_tool -m 2 convert -i <work>\P7_BL_RPU.hevc -o <work>\P8_converted.hevc --discard
+dovi_tool extract-rpu -i <work>\P8_converted.hevc -o <work>\RPU_P8.bin
+```
+
+Each output is checked for existence/non-zero length by the native wrapper and checked for existence by the step. The extracted P8 RPU is inspected using `dovi_tool info -i <work>\RPU_P8.bin -s`: profile must match Profile 8 and parsed frame count must equal `OriginalFrames`. The sample-limit conditional in the script is hard-coded false, so extraction is full length. After successful checks, `P7_BL_RPU.hevc` and `P8_converted.hevc` are removed when intermediates are not retained. Other intermediates remain until final cleanup or failure.
+
+### Step 6 — Preparing NVENC encoding (all modes)
+
+CQ, preset and frame limit are respectively 22, `p7`, and `OriginalFrames`. Output is `encoded.hevc`.
+
+For Profile 8, input is `source.hevc`; for MEL, input is `BL.hevc`. The command is:
+
+```text
+ffmpeg.exe -hide_banner -y -i <input.hevc> -frames:v <OriginalFrames> -c:v hevc_nvenc -profile:v main10 -preset p7 -cq 22 -rc vbr -b:v 0 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -f hevc <work>\encoded.hevc
+```
+
+For FEL, the script writes `encode.vpy` with this graph (paths and thread/frame counts are interpolated):
+
+```python
+import vapoursynth as vs
+core = vs.core
+bl = core.ffms2.Source(r"<BL.hevc>", threads=8)
+el = core.ffms2.Source(r"<EL.hevc>", threads=8)
+baked = core.fel.Bake(
+    bl, el, no_resample=0, dovi_metadata=1, non_parallel=0
+)
+converted = baked.resize.Spline36(
+    format=vs.YUV420P10,
+    matrix_s="2020ncl",
+    transfer_s="st2084",
+    primaries_s="2020",
+    range_s="limited"
+)
+converted[:<OriginalFrames>].set_output()
+```
+
+It writes `encode.bat` containing the following command, with quoted executable/script/output paths and interpolated values:
+
+```bat
+vspipe -c y4m <encode.vpy> - | ffmpeg -hide_banner -f yuv4mpegpipe -i - -frames:v <OriginalFrames> -c:v hevc_nvenc -profile:v main10 -preset p7 -cq 22 -rc vbr -b:v 0 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -f hevc <encoded.hevc>
+exit /b %ERRORLEVEL%
+```
+
+The batch is invoked using `%ComSpec% /c ".\encode.bat"` with the work directory as current directory. The script checks the returned `$LASTEXITCODE`, then checks that `encoded.hevc` exists and is non-empty and records `encode-video`. **The batch returns the command-pipeline status (the status of the final command in a Windows command pipeline); it does not capture and independently check vspipe and FFmpeg exit statuses.** A vspipe failure may be surfaced indirectly by FFmpeg, but the script does not establish that both subprocesses succeeded.
+
+When `-v` is supplied, FFprobe runs:
+
+```text
+ffprobe.exe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=noprint_wrappers=1:nokey=1 <work>\encoded.hevc
+```
+
+The numeric result must equal `OriginalFrames`. Without `-v`, this encoded-video scan is skipped.
+
+### Step 7 — Applying BT.2020/PQ VUI metadata (all modes)
+
+Command:
+
+```text
+ffmpeg.exe -hide_banner -y -i <work>\encoded.hevc -c:v copy -bsf:v hevc_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9 <work>\encoded_tagged.hevc
+```
+
+The tagged output must exist and be non-empty. No separate metadata probe is run at this step.
+
+### Step 8 — Injecting P8 RPU (all modes)
+
+For Profile 8 only, if `RPU_P8.bin` does not exist, run:
+
+```text
+dovi_tool extract-rpu -i <work>\source.hevc -o <work>\RPU_P8.bin
+```
+
+For Profile 7, Step 5 supplied `RPU_P8.bin`. In both cases the script checks that RPU file exists, then runs:
+
+```text
+dovi_tool inject-rpu -i <work>\encoded_tagged.hevc -r <work>\RPU_P8.bin -o <work>\final_DV.hevc
+```
+
+The final elementary stream must exist and be non-empty. Profile/frame-count validation follows in Step 9.
+
+### Step 9 — Validating final HEVC (all modes)
+
+First extract and inspect the injected RPU:
+
+```text
+dovi_tool extract-rpu -i <work>\final_DV.hevc -o <work>\final_RPU.bin
+dovi_tool info -i <work>\final_RPU.bin -s
+```
+
+The RPU must report Profile 8 and a parseable frame count equal to `OriginalFrames`.
+
+With `-v`, run the same FFprobe frame-count command as Step 6, using `final_DV.hevc` as input. Its count must equal both `OriginalFrames` and the final RPU frame count. Without `-v`, the final video frame scan is skipped.
+
+Regardless of `-v`, probe the final HEVC stream:
+
+```text
+ffprobe.exe -v error -select_streams v:0 -show_entries stream=width,height,pix_fmt,color_range,color_space,color_transfer,color_primaries,r_frame_rate -of default=noprint_wrappers=1 <work>\final_DV.hevc
+```
+
+The command must exit zero. The output must contain all five exact required values:
+
+```text
+pix_fmt=yuv420p10le
+color_range=tv
+color_space=bt2020nc
+color_transfer=smpte2084
+color_primaries=bt2020
+```
+
+Width, height and frame rate are printed but not compared to expected values. This is elementary-stream validation, not final-container validation.
+
+### Step 10 — Creating final MKV (all modes)
+
+Command:
+
+```text
+mkvmerge.exe -o <FilmFolder>\<basename>_P8.mkv --no-video <source.mkv> <work>\final_DV.hevc
+```
+
+This excludes source video and adds the new HEVC file. There are no explicit track selection, language, subtitle, chapter or audio options. The script checks the MKV exists and is non-empty, then validates its Dolby Vision RPU:
+
+```text
+dovi_tool extract-rpu -i <FilmFolder>\<basename>_P8.mkv -o <work>\final_MKV_RPU.bin
+dovi_tool info -i <work>\final_MKV_RPU.bin -s
+```
+
+The MKV RPU must report Profile 8 and have a frame count equal to `OriginalFrames`. This check must pass before `conversion-success` is added to the checkpoint.
+
+## 6. All current intermediate files
+
+| File | Role / lifecycle |
+|---|---|
+| `RPU_sample.bin` | Step 1 mode-identification sample. |
+| `RPU_P7.bin` | Step 2 full source RPU; filename retained also for Profile 8. |
+| `source.hevc` | Step 3 source video elementary stream; Profile 7 removes it after demux when not retaining intermediates. |
+| `BL.hevc`, `EL.hevc` | Step 4 demuxed layers for Profile 7. |
+| `P7_BL_RPU.hevc`, `P8_converted.hevc` | Step 5 carriers; deleted after successful P8 RPU extraction when not retaining intermediates. |
+| `RPU_P8.bin` | Converted Profile 7 RPU, or extracted from Profile 8 source in Step 8. |
+| `encode.vpy`, `encode.bat` | FEL graph and batch files. |
+| `encoded.hevc` | Encoded video output; Profile 8 pre-Step-6 copy is normally removed and re-encoded in Step 6 as written. |
+| `encoded_tagged.hevc` | Step 7 video with explicit VUI metadata. |
+| `final_DV.hevc` | Step 8 injected video; Step 9 validates this stream. |
+| `final_RPU.bin` | Step 9 extracted RPU. |
+| `final_MKV_RPU.bin` | Step 10 extracted container RPU. |
+| `conversion.checkpoint.json` | Recovery metadata, removed on successful cleanup. |
+
+## 7. Validation scope and current limitations
+
+Normal and Recovery are the script's only execution modes; an existing work directory chooses Recovery. `-v` is an optional extra frame-scan switch, not a separate Full Validation mode and not an independent validate-existing-output command.
+
+Routine checks include command exit status for native commands, existence/non-empty outputs where the native wrapper can infer one, RPU profile/frame count checks, and final elementary-stream color/pixel-format checks. Final MKV validation checks its RPU profile and frame count only. The script does not check final MKV track inventory, audio/subtitle/chapter correctness, dimensions, duration, or full video frame count unless the elementary stream is scanned with `-v`. It does not perform a thorough standalone validation of an existing completed MKV without executing the pipeline.
+
+Other current limitations:
+
+- **Cancellation and shutdown:** there is no explicit cancellation token, user cancellation path, or controlled termination of child processes. Sleep prevention is released from a PowerShell `finally` block when control leaves the script.
+- **Process output and FEL status:** `Invoke-Native` invokes tools synchronously and checks `$LASTEXITCODE`; it does not implement asynchronous stdout/stderr draining or persist structured process records. FEL runs a batch pipeline and checks the batch return code, not independent vspipe and FFmpeg return codes.
+- **Dependency preflight:** executable paths for dovi_tool, vspipe and mkvmerge and PATH resolution for FFmpeg/FFprobe are checked. Python, VapourSynth, FFMS2 and FelBaker dependencies are not separately verified.
+- **Recovery trust:** existence and non-zero length can qualify outputs for reuse; there are no content fingerprints or per-output validation records. Missing/mismatched checkpoint identity stops rather than performing dependency-aware invalidation.
+- **Final output overwrite:** an output is refused only if there is no work directory. A matching recovery directory permits native-command output cleanup/recreation, including the final MKV.
+- **Logging:** status is written through console output; there is no persistent timestamped conversion log in the script.
+
+The script does not separately compare the final MKV's tracks to the source. The mux command's explicit behavior is limited to suppressing source video and adding `final_DV.hevc`; exact preservation/selection semantics beyond the invoked mkvmerge defaults are not validated by this script.
+
+## 8. Cleanup and failure behavior
+
+`$KeepIntermediates = $false`. Cleanup runs only after Step 10's MKV RPU checks pass and `conversion-success` has been saved. It attempts to remove, with errors suppressed, the sample RPU, original RPU, source/BL/EL streams, carrier files, P8 RPU, FEL script/batch files, encoded/tagged/final HEVC, extracted final RPUs, and checkpoint. It removes the per-film directory only if it is then empty; otherwise it warns and leaves remaining files. The final MKV is not in the cleanup list.
+
+Before final cleanup, Step 4 may remove `source.hevc` and Step 5 may remove the carrier files after their local operations succeed. A failure before the success-gated cleanup otherwise leaves the work directory and checkpoint for diagnosis/recovery. The sleep-prevention request is cleared in `finally` on both success and failure.
+
+## 9. Target C# design (not current PowerShell behavior)
+
+The agreed C# application is a modular, domain-neutral pipeline engine with Windows Forms UI. Keep pipeline definition/configuration separate from module implementations. Modules should have stable IDs, versions, declared inputs/outputs, prerequisites, execution and validation/reuse policies, progress/log reporting, and safe cancellation. Shared services provide process execution, logging, checkpointing, file management, configuration, progress and cancellation coordination. The engine should continue while the UI is minimized or hidden, and should prevent system sleep while allowing displays to turn off.
+
+The engine must support three distinct modes:
+
+- **Normal:** run a new conversion with inexpensive prerequisites, successful process-exit checks, and basic output validation; avoid expensive validation by default.
+- **Recovery:** inspect checkpoints and surviving inputs/outputs, reuse only when completeness and trust are established, otherwise rerun affected work; never accept partial output.
+- **Full Validation:** explicitly validate existing outputs thoroughly without automatically repeating expensive encoding; record the validation level and results. Basic validation must never be recorded as Full.
+
+The MEL/FEL branches should be selected by source analysis. FEL processing is expected to evolve substantially: keep FEL-specific processing in replaceable/configurable modules so it can change without modifying the domain-neutral orchestration engine. Preserve intermediates until conversion and final validation succeed; run cleanup as an explicit auditable stage only after success. Keep PowerShell as the parity reference until representative MEL and FEL conversions demonstrate parity.
+
+These are target requirements, not capabilities attributed to `convert-dv.ps1`.
+
+## 10. Parity and verification work before replacing the reference
+
+Before claiming C# parity, compare representative MEL and FEL conversions with the PowerShell reference. Test recovery and checkpoint failure cases, partial outputs, process exit/cancellation handling, full validation of existing outputs without re-encoding, and unattended operation with displays off. Do not remove the PowerShell reference until parity is demonstrated.
+
