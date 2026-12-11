@@ -49,7 +49,16 @@ The conversion entry point begins with lightweight source analysis. If analysis 
 
 ### Profile 8 source analysis result
 
-Analysis checks enough information to identify the source DV profile/mode, using the short RPU sample and metadata inspection as appropriate. It must not extract the full RPU or source HEVC. When the result is Profile 8, the conversion request ends with an `AlreadyTargetFormat` outcome and a user-facing explanation. No conversion steps are selected; no conversion work directory/intermediates, encoded stream, injected RPU, or remuxed output are produced. A short-lived scratch sample may be used for analysis, but it is not a conversion artifact and is removed afterward.
+Analysis uses the current PowerShell commands exactly:
+
+```text
+dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439
+dovi_tool info -i <scratch>\RPU_sample.bin -s
+```
+
+The inclusive limit requests 1,440 frames. Initially parse the info text with the existing regex-based approach: `Profile: 7 (FEL)` selects Profile 7 FEL; `Profile: 7 (MEL)` selects Profile 7 MEL; `Profile: 8` returns `AlreadyTargetFormat`. Any non-zero command exit, missing profile, or unrecognized output fails closed; never infer a mode. Record the resolved dovi_tool version in analysis diagnostics and command identity. Add parser tests for all recognized formats, missing profile, unexpected text, and command failure. The version-reporting mechanism must be confirmed against the supported dovi_tool build when implementing the resolver; do not assume a version command absent from the reference script.
+
+Analysis must not extract the full RPU or source HEVC. Full extraction begins only after positive Profile 7 MEL/FEL identification. When the result is Profile 8, the conversion request ends with an `AlreadyTargetFormat` outcome and a user-facing explanation. No conversion steps are selected; no conversion work directory/intermediates, encoded stream, injected RPU, or remuxed output are produced. A short-lived scratch sample may be used for analysis, but it is not a conversion artifact and is removed afterward.
 
 This is an intentional C# deviation from the PowerShell baseline, which continues extracting, encoding, injecting and muxing Profile 8 inputs. The deviation is recorded as behavior change; do not claim parity for this path.
 
@@ -148,7 +157,7 @@ Keep the implementation order from the plan:
 1. Implement and exercise pipeline loading/validation, typed condition/dependency resolution, static implementation selection, event flow, and execution modes with dummy steps.
 2. Build/test process runner and process-group behavior using synthetic executables, including noisy stdout/stderr, hangs, non-zero exits, cancellation, peer failure, and child reaping.
 3. Build/test checkpoint commit, corruption handling, recovery assessment, interruption after process exit before completion commit, dependency invalidation, and Full Validation of an existing dummy artifact without execution.
-4. Implement common Profile 7 source analysis (lightweight), full RPU and HEVC extraction, and Profile 7 MEL conversion stages.
+4. Implement the lightweight source-analysis step with the exact commands and fail-closed regex parser above; record dovi_tool version and add the specified parser tests. Then implement full RPU and HEVC extraction, gated on positively identified Profile 7, followed by Profile 7 MEL conversion stages.
 5. Implement FEL as a replaceable Encode Video implementation.
 6. Implement finalization, MKV validation, and success-gated cleanup.
 7. Verify Recovery and Full Validation against partial/interrupted artifacts and representative MEL/FEL outputs; record parity and deviations.

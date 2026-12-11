@@ -26,7 +26,13 @@ A versioned pipeline definition should express:
 
 The engine validates the definition and resolves dependencies/conditions, then runs the selected steps. A change in step order, dependencies, conditions, or implementation mapping should normally be made in the pipeline definition, not by editing orchestration code. Keep the first schema small and explicit; do not build a general workflow language.
 
-The initial definition should represent the audited Profile 7 conversion sequence: lightweight source analysis; full RPU extraction; source HEVC extraction; conditional Profile 7 demux and RPU conversion; Encode Video with a selected MEL or FEL implementation; VUI tagging; RPU injection; elementary-stream validation; final mux and MKV validation; success-gated cleanup. Source analysis must be lightweight: inspect only enough source metadata and a short RPU sample to identify Profile 7 MEL/FEL versus Profile 8. Do not extract a full RPU or HEVC stream until analysis has selected the Profile 7 conversion route. For Profile 8, report that the source is already in the target format and stop conversion. Do not encode, convert, inject an RPU, remux, or create conversion intermediates.
+The initial definition should represent the audited Profile 7 conversion sequence: lightweight source analysis; full RPU extraction; source HEVC extraction; conditional Profile 7 demux and RPU conversion; Encode Video with a selected MEL or FEL implementation; VUI tagging; RPU injection; elementary-stream validation; final mux and MKV validation; success-gated cleanup. Source analysis follows the current PowerShell behavior exactly:
+
+1. Run `dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439`.
+2. Run `dovi_tool info -i <scratch>\RPU_sample.bin -s`.
+3. Use regex-based parsing initially: `Profile: 7 (FEL)` selects Profile 7 FEL, `Profile: 7 (MEL)` selects Profile 7 MEL, and `Profile: 8` reports already in target format and stops conversion.
+
+Any command failure, missing profile, or unrecognized output fails closed. Never guess profile or mode. Record the dovi_tool version with analysis diagnostics and command identity. Add parser tests for all three recognized results, missing profile, unexpected text, and command failure before treating analysis as ready. Determine and document the supported version-reporting mechanism when implementing the tool resolver; do not assume a CLI syntax that the reference script does not use. Do not extract a full RPU or HEVC stream until Profile 7 MEL/FEL has been positively identified. For Profile 8, report that the source is already in the target format and stop conversion. Do not encode, convert, inject an RPU, remux, or create conversion intermediates.
 
 ## 3. Design recovery before conversion modules
 
@@ -80,7 +86,7 @@ For FEL, run `vspipe` and FFmpeg as independently observed child processes conne
 
 After the dummy-step engine, process runner, and recovery/checkpoint infrastructure are exercised:
 
-1. **Common stages:** source analysis, full RPU extraction, and source HEVC extraction. Preserve the audited commands, outputs, and checks.
+1. **Common stages:** implement source analysis using the exact sample commands and fail-closed regex parser above; record dovi_tool version; add parser tests for recognized and unexpected output. Only after a positive Profile 7 MEL/FEL result may the pipeline continue to full RPU and HEVC extraction. Preserve audited commands, outputs, and checks.
 2. **Profile 7 MEL:** implement MEL demux/RPU preparation/encoding and the common VUI, injection, and elementary-stream validation steps. Profile 8 source analysis is lightweight and terminates the conversion request without conversion intermediates. Full Validation is a separate, independent entry point and treats its MKV as read-only media input.
 3. **FEL:** implement FelBaker/VapourSynth processing as a replaceable implementation of Encode Video. Keep its graph and process coordination out of the engine.
 4. **Finalization:** implement final MKV construction, container validation, and success-gated cleanup. Protect existing outputs and intermediates according to the approved collision/recovery policy.
