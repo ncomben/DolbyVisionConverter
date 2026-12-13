@@ -95,6 +95,10 @@ analysis does not prove the entire source is valid.
 ### 4.1 Readiness lifecycle
 
 -   Run readiness checks automatically at application startup.
+-   Recheck dependencies immediately before starting a queue and before
+    resuming a paused queue. If a dependency version changed but remains
+    compatible, notify the user without requiring confirmation. If it
+    is no longer compatible, block only the affected MEL/FEL path.
 -   Conversion/queue creation is enabled only when at least one
     conversion path is ready.
 -   Show a requirements overlay with details and remediation
@@ -206,7 +210,6 @@ All settings are global; no per-film overrides.
   NVENC preset                                                    P7
   VapourSynth threads     Detected logical CPU count at first launch
   Automatic retries                            2 additional attempts
-  Retry delay                                             30 seconds
   Shutdown countdown                                      10 seconds
   Working root                `<installation directory>\\Conversion`
 
@@ -268,21 +271,36 @@ directory.
 -   Treat migration transactionally: do not commit queue path changes
     until directories are ready and retained data safely moved.
 -   Never silently abandon old recovery folders.
+-   Before moving anything, scan the destination for all potential
+    folder/file collisions and present a report for user resolution.
+-   Require user intervention for every potential collision. DVC must
+    not automatically overwrite, merge, reuse or rename destination
+    content. The user may choose a different destination folder, choose
+    another working-root location, or cancel the migration.
+-   Revalidate the destination immediately before migration. Do not
+    commit queue path changes until all required operations succeed.
+-   If migration fails, preserve the original arrangement and all
+    recovery data; report any rollback/cleanup issue explicitly.
 
 ## 8. Storage capacity
 
 ### 8.1 Queue estimate
 
-Worst-case required free space:
+Initial planning estimate:
 
-`Required free space = (2 × sum of queued source MKV sizes) + first film's source size`
-
--   First film's size becomes a fixed reserve for that queue, even if
-    that film is later removed.
+-   Initial estimate: `Required free space = (2 × sum of queued source
+    MKV sizes) + first film's source size`.
+-   The formula is an internal implementation policy, centralised and
+    easy to adjust in source code. It is not a user-configurable setting.
+-   Recalculate the estimate as the queue changes and reduce the
+    remaining allowance as each film completes successfully. The
+    treatment of the initial first-film reserve must be consistent with
+    the remaining unprocessed queue; do not retain a reserve for a film
+    that has already completed.
 -   Show required and available space during queue construction and
     processing.
--   Recalculate when items are added, removed or changed.
--   This is an allowance, not a guarantee.
+-   This is a conservative planning allowance, not a guarantee. Actual
+    free-space monitoring and safe interruption remain mandatory.
 
 ### 8.2 Insufficient space when adding
 
@@ -301,7 +319,8 @@ Worst-case required free space:
 
 -   Monitor free space periodically (approximately every 15 seconds
     proposed) and before major file-producing operations.
--   Use the fixed first-film-size reserve as the low-space threshold.
+-   Use the current calculated safety allowance as the low-space
+    threshold; the calculation is centralised source-code policy.
 -   If breached: do not start another step; request safe stop of active
     writer; allow bounded grace period then force terminate if needed;
     reap all children; save checkpoint/diagnostics; mark **Interrupted
@@ -311,6 +330,12 @@ Worst-case required free space:
 -   Require sufficient space before resume; revalidate interrupted step
     and reuse only trustworthy artifacts.
 -   Do not change working root while queue is active or paused.
+-   If a required working/output drive disconnects, safely stop affected
+    processes, preserve valid checkpoints and work, and pause the queue.
+    Monitor for availability but never resume automatically; require an
+    explicit user Resume action and revalidate sources/artifacts first.
+-   Queue History storage failure is non-fatal to conversion: warn,
+    retain the report safely and retry persistence when available.
 
 ## 9. Queue management
 
@@ -324,9 +349,20 @@ Worst-case required free space:
     queue unchanged.
 -   User can add repeatedly.
 -   Reject duplicate source paths within active queue.
--   Folder selection should allow choosing which discovered files to
-    include. Recursive discovery is agreed; exact selection UI remains
-    open.
+-   Folder selection uses an expandable/collapsible folder tree.
+-   Root checkbox selects/deselects all eligible descendants; folder
+    checkbox selects/deselects eligible descendants; individual MKV
+    checkboxes control individual files. Parent checkboxes show checked,
+    unchecked or indeterminate state.
+-   All eligible MKVs are selected initially. Expanding/collapsing does
+    not change selection.
+-   Files already queued remain visible, marked Already queued, with a
+    disabled checkbox. They count as discovered but not eligible to add.
+-   Root/folder selection controls operate only on eligible files.
+-   Scan summary reports discovered MKVs, eligible files, already queued
+    files, unsupported file types and inaccessible files/folders.
+-   Scanning does not assess Dolby Vision profile or dependency
+    readiness; those are processing-time decisions.
 
 ### 9.2 Editing and order
 
@@ -397,9 +433,12 @@ records missing dependencies and continues.
 
 ### 10.3 Retry
 
--   Two automatic retries after initial attempt, 30 seconds between
-    retries by default.
--   Retry count/delay configurable globally.
+-   Two automatic retries after the initial attempt by default.
+-   Retry count is a global setting; default is two additional attempts.
+-   Retry delay is not a user setting. It is an internal, centralised,
+    context-sensitive policy. The delay may vary by failure type and
+    attempt; Codex should recommend an appropriate strategy, including
+    backoff where justified.
 -   Retry transient problems such as temporary network interruption,
     file locks and temporary access failures.
 -   Do not retry permanent errors such as invalid source, unsupported
@@ -434,19 +473,25 @@ Settings and relevant module/tool versions. - Step state. -
 Commands/arguments. - Input/output identities. - Validation
 level/results. - Failure/interruption details. - Timestamps.
 
-Normal source identity: full path, size, last-modified UTC. Stronger
-fingerprint when circumstances warrant; do not routinely hash huge MKVs.
+Normal source identity: full path, size and last-modified UTC. All
+three must match; no stronger fingerprinting or routine hashing.
 
 ### 11.2 Recovery
 
--   Starting same conversion with matching checkpoint triggers resume
-    behaviour.
--   Validate completed outputs before reuse.
--   Never trust existence or size alone.
--   If process completed but checkpoint commit did not, treat step as
-    uncertain and validate output.
+-   Starting the same conversion with a matching checkpoint triggers
+    recovery/resume behaviour.
+-   Source identity is exactly: full path, file size and last-modified
+    timestamp in UTC. All three must match. If any differs, prior work
+    must not be reused; require a fresh conversion from the beginning.
+-   Do not routinely hash very large source MKVs or escalate to stronger
+    fingerprinting. No stronger fingerprinting is currently required.
+-   Validate completed outputs before reuse; never trust existence or
+    size alone.
+-   If a process completed but its checkpoint commit did not, treat the
+    step as uncertain and validate its output.
 -   Settings changes invalidate affected steps and downstream
-    dependants; preserve unaffected valid work.
+    dependants; preserve unaffected valid work only when compatibility
+    is positively established.
 -   Missing/corrupt checkpoint: report and offer safe recovery or fresh
     start; never guess.
 -   Corrupt active queue: try last known-good backup; do not silently
@@ -514,9 +559,17 @@ No tabbed application. Main screen includes Queue, current
 conversion/progress, Activity, controls, Settings, Results, readiness
 status and update notification.
 
-Queue and Activity independently collapsible: - Collapsed Queue shows
-count/current status. - Collapsed Activity shows latest event. -
-Remember expanded/collapsed state during session.
+The Queue is part of the main window and can be collapsed; when
+collapsed it shows queue count and current status. Activity is a
+separate, movable modeless window, not a collapsible main-window panel.
+It appears when a film begins processing and shows that film's events
+in reverse chronological order, with the active event at the top.
+Closing it hides it without affecting processing; the active queue
+item's Activity View control reopens it. It reappears for the next film
+at the remembered position. When a film finishes, its live Activity
+window closes. Historical Activity for a processed film opens in the
+same layout as a modal overlay over the main window. Activity history is
+retained in Queue History.
 
 ### 13.2 Quiet operation and status
 
@@ -575,29 +628,87 @@ Remember expanded/collapsed state during session.
 -   Icon concept: stylised optical disc with DVC lettering; simplified
     for tray.
 
-## 14. Results and history
+## 14. Results, reports and history
 
-Keep distinct: 1. Last queue report. 2. Long-term conversion history. 3.
-Performance timing history.
+The Results view contains three distinct areas: Last Queue Report,
+Conversion History and Performance History.
 
-Last queue report: - Retain most recent completed batch until next batch
-completes. - Include outcomes, elapsed time and relevant details. -
-Replacing report must not delete conversion/performance history.
+Last Queue Report contains all outcomes from the most recently completed
+queue run, including completed, failed, skipped, cancelled and
+interrupted films. It remains available until a subsequent queue run
+completes.
 
-Conversion history: - Lightweight persistent successful-conversion
-records. - Simple chronological list, newest first. - No
-search/filtering. - Not a media library.
+Conversion History contains lightweight records of successful
+conversions, newest first. It is not a media library and has no search or
+filter requirement. Records include source profile, date, source/output
+sizes, reduction, duration, validation result (including warnings),
+processing settings, successful pipeline step timings and relevant
+external tool versions. It remains available after temporary working
+data is cleaned up.
 
-Results view: - Film/source location, outcome, duration, output
-location, validation result. - Failure summary and diagnostics access. -
-Retry for failed/skipped items where meaningful.
+Performance History stores successful step timings only and supports
+future estimates. Failed, cancelled and interrupted timings do not
+contribute.
+
+### 14.1 Queue History
+
+Queue History is separate from the lightweight Conversion and
+Performance History. It stores complete batch reports and full per-film
+Activity history, including outcomes, validation details, warnings,
+timings, relevant settings, tool versions and diagnostics needed for
+later analysis. It does not retain large video intermediates or
+conversion temporary files.
+
+Retention is user-configurable with two modes: retain all history, or
+retain the last X complete queue batches. The default is the last 3
+batches. Retention applies to whole batches, not individual films. The
+current or unfinished batch must never be deleted by retention cleanup,
+even if this temporarily exceeds the configured limit.
+
+Queue History has a separate folder and a configurable location,
+including a secondary drive or network-accessible storage. Check write
+access and report unavailability. If the Queue History destination is
+unavailable, conversion and recovery must not be jeopardised; retain the
+report safely and retry persistence when possible, with a visible
+warning. History location migration must be collision-aware and
+transactional.
+
+### 14.2 Export
+
+Initial export formats (designed to remain extensible in future
+versions):
+- Queue Report: HTML and CSV.
+- Conversion History: CSV.
+- Performance History: CSV.
+
+Export is user-initiated. Report generation must not be tightly coupled
+to a single output format.
+
+### 14.3 Queue export/import
+
+This is separate from general configuration backup/import. It supports
+only a queue that has not started. Export contains source paths, queue
+order and relevant queue settings. It excludes checkpoints, conversion
+intermediates, per-film logs and recovery state. Import previews the
+queue and rechecks source availability and dependencies. Paused or
+interrupted queues are not eligible; their recovery cannot be migrated
+through this facility.
 
 ## 15. Updates
 
 -   Automatically check for new DVC release at startup.
 -   Update service unavailable must not block use.
 -   No forced or silent installation.
--   Never update while conversion/queue is running.
+-   An application update must never be installed/applied while a queue
+    is in progress, including safely paused or interrupted work.
+-   Updates may be downloaded in advance; installation is deferred until
+    the queue is finished or safely terminated.
+-   Do not promise cross-version migration of unfinished checkpoints.
+-   Provide a separate unprocessed-queue export/import facility as a
+    way to move work to a newer DVC version. It is only for queues that
+    have not started; it includes source paths, order and relevant queue
+    settings, but excludes checkpoints, intermediates and recovery data.
+    Import rechecks source availability and dependencies.
 -   New version appears as a small one-line extension at bottom of main
     window, collapsed by default.
 -   Clicking expands inline; shows installed/latest version, release
@@ -608,8 +719,18 @@ Retry for failed/skipped items where meaningful.
 -   Old version repeats collapsed notification on subsequent launches.
 -   Banner disappears once updated; expanded panel pushes content, does
     not obscure it.
--   Support in-place upgrade preserving settings, queues, checkpoints,
-    history and diagnostics.
+-   Support in-place upgrade preserving settings, completed history,
+    Queue History and diagnostics. Do not install while a queue is in
+    progress, including paused/interrupted work.
+-   Do not promise cross-version migration of unfinished checkpoints.
+    Codex must define pipeline/step/checkpoint versioning and safe
+    compatibility rules; never silently reuse incompatible work.
+-   A separate unprocessed-queue export/import facility supports only
+    queues that have not started. It includes source paths, queue order
+    and relevant queue settings, but excludes checkpoints, intermediates,
+    per-film logs and recovery state. Import previews the queue and
+    rechecks source availability and dependencies. Paused/interrupted
+    queues are not eligible.
 -   Readiness checks again after update on next launch.
 -   If preservation cannot be guaranteed, refuse upgrade.
 
@@ -646,9 +767,11 @@ Diagnostic export: - User-initiated ZIP of relevant logs, app details,
 tool versions/config and errors. - Exclude huge intermediates by
 default. - User chooses whether to share.
 
-Retention: - Failed/interrupted data retained. - Application logs:
-30-day retention proposed, configurable status not yet settled. -
-Diagnostic exports in application folder.
+Retention: - Failed/interrupted working data and diagnostics are
+retained independently until safely discarded by the user. - Application
+logs have fixed 30-day retention; this is not configurable. - Queue
+History retention is configured separately. - Diagnostic exports are
+created only at the user's request.
 
 ## 18. Data layout
 
@@ -680,10 +803,14 @@ checkpoints/logs/intermediates live under configured working root. Final
 MKV beside source. Copying app folder should preserve local app data
 where permissions and external tool paths permit.
 
-## 19. Configuration export/import
+## 19. Configuration backup/export and import
 
-Export includes settings, queue state/configuration, performance history
-and preferences.
+This is a general configuration backup facility, separate from the
+unprocessed Queue Export/Import facility in Section 14.3.
+
+Export includes settings, preferences and performance history. It may
+include queue configuration/state only where doing so does not imply
+portable recovery checkpoints; unfinished recovery data is excluded.
 
 Exclude by default conversion intermediates, per-film checkpoints/logs
 and large diagnostics.
@@ -718,6 +845,35 @@ cancel/avoid shutdown. - If dialog cannot be shown, do not silently shut
 down. - DVC controls its own countdown/cancellation rather than relying
 on standard Windows dialog.
 
+## 21A. Full Validation policy
+
+Normal Full Validation is designed to balance assurance against added
+runtime. It must not perform a second full video decode.
+
+Mandatory normal checks should use inexpensive metadata/container
+inspection wherever possible: resolution, frame rate, aspect ratio,
+bit depth, chroma subsampling, colour primaries/transfer/matrix, duration
+(with technically justified tolerance), stream inventory and relevant
+container metadata. Compare source and output track-by-track, including
+audio, subtitles, chapters, attachments, names, languages, order and
+flags wherever technically possible. Critical loss/corruption is Fail;
+non-critical metadata discrepancies may be Warning.
+
+Dolby Vision validation includes extracting the RPU from the completed
+output MKV and parsing it. Reuse the source RPU already extracted during
+conversion rather than extracting it again. Compare source and output
+RPU frame counts and establish expected coverage. Record validation
+runtime separately. Missing, incomplete or invalid RPU data is Fail.
+Classify anomalies using Pass/Warning/Fail according to severity;
+not every irregularity is automatically critical. Establish actual
+`dovi_tool` diagnostics and frame-count conventions through testing.
+
+Use existing reliable frame counts where available; do not trigger an
+expensive full-stream scan solely to count video frames. No full video
+decode in normal validation. A full decode may be considered a separate
+optional diagnostic operation, not part of the happy path. Numerical
+tolerances and precise commands are Codex research items.
+
 ## 22. Implementation order and verification
 
 Before real conversion modules: 1. Common pipeline stages/abstractions.
@@ -733,43 +889,47 @@ interruption, working-root migration, readiness combinations, queue
 editing/rolling additions, update/installer preservation, and UI
 responsiveness during estimate recalculation.
 
-## 23. Open decisions and verification items
+## 23. Technical research and verification for Codex
 
-These remain unresolved or need precise definition. Do not silently
-treat proposals or mock-up values as settled:
+The following are deliberate research/implementation questions, not
+permission to make unsupported assumptions. Codex should investigate,
+report evidence and recommendations, and identify risks before any
+implementation begins:
 
-1.  **Full Validation:** exact tests for elementary streams, Dolby
-    Vision/RPU integrity, track inventory, dimensions, frame count,
-    duration, audio/subtitle/chapter preservation and MKV integrity.
-2.  **Fingerprint escalation:** exact conditions for stronger source
-    fingerprinting beyond path/size/last-write time.
-3.  **Transient error classification:** exact mapping of exit
-    codes/error signatures to retryable/permanent.
-4.  **Folder selection UI:** recursive discovery is agreed; exact UI for
-    selecting/deselecting discovered MKVs remains open. Preselected
-    checkboxes were a proposal.
-5.  **Queue report:** exact fields and retention format.
-6.  **Application log retention:** 30 days proposed; confirm
-    configurability.
-7.  **Dependency minimum versions and compatibility policy:** establish
-    for each tool/path.
-8.  **Working-root migration:** exact atomic move strategy, especially
-    if retained recovery folders already exist at destination.
-9.  **Storage estimate:** 2× total source sizes plus first-film-size
-    reserve is agreed; validate against representative peak usage.
-10. **Update integrity:** release manifest, installer
-    authenticity/signature and download integrity.
-11. **Installer technology:** select framework and confirm
-    upgrade/uninstall behaviour.
-12. **Existing output inspection:** exact command/parsing for output
-    profile.
-13. **Full Validation UX:** how user launches independent read-only
-    validation of existing P8 and where report is stored.
-14. **Paused queue editing:** whether users may add films to a safely
-    paused queue after non-storage interruption. Working-root changes
-    remain prohibited while active/paused.
-15. **Failure alert:** exact presentation and dismissal behaviour,
-    consistent with no routine notifications.
+1. Exact Full Validation commands and fields for RPU integrity,
+   container/track inventory and metadata comparisons.
+2. Reliable source/output RPU and video frame-count conventions for MEL
+   and FEL; establish whether exact matching is valid before enforcing
+   it as a hard failure.
+3. Numerical tolerances for duration and metadata comparisons.
+4. Which checks can be performed from existing metadata without a full
+   video decode. Normal Full Validation must not decode the film again.
+5. Exact Profile 8 inspection command/parser for existing outputs.
+6. Exact minimum supported versions, executable discovery and official
+   download links for dovi_tool, FFmpeg/FFprobe, VapourSynth/VSPipe,
+   FelBaker and MKVToolNix/mkvmerge.
+7. Verify FFmpeg/NVENC arguments, tuning mode, CQ and preset behaviour
+   against the unchanged PowerShell baseline.
+8. Tool-specific transient/permanent failure classification and safe
+   contextual retry-delay policy.
+9. Validate the initial storage allowance against actual peak pipeline
+   usage. The formula is centralised source-code policy, not a setting.
+10. Robust transactional migration of working folders and Queue
+    History, including preflight collision detection, user resolution,
+    recheck before move, no automatic overwrite/merge/reuse/rename, and
+    rollback/preservation on failure.
+11. Pipeline, step, checkpoint and schema versioning. Never silently
+    reuse work whose compatibility cannot be established. Application
+    updates are not installed while a queue is in progress.
+12. Installer technology, release manifest, installer authenticity,
+    signature and download integrity.
+13. Detailed Queue Report fields and retention representation.
+14. Full Validation user experience for independently validating an
+    existing P8 file and storing its report.
+15. Safe behaviour when Queue History storage is unavailable and when
+    a storage device disconnects during conversion.
+16. Exact retry, CQ and VapourSynth thread numeric bounds; recommend
+    technically justified limits rather than inventing arbitrary ones.
 
 ## 24. Explicit non-goals
 

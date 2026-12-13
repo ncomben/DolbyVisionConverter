@@ -8,7 +8,8 @@ processing workflow allow.
 
 The project is being designed around reliability, preservation and
 recoverability. It is intended to automate a technically involved
-conversion process, manage batches of films, and recover safely from
+conversion process, manage sequential batches of films, retain complete
+queue/activity history for later analysis, and recover safely from
 interruptions during long-running conversions.
 
 ## Project Background and Objectives
@@ -78,6 +79,9 @@ DVC is intended to:
 -   Retain checkpoints, intermediate files and diagnostics when a
     conversion fails or is interrupted, so that work can be investigated
     or safely resumed.
+-   Maintain separate Queue History with configurable retention (all
+    batches or the last X batches; default three), full per-film Activity
+    history and a configurable storage location.
 -   Avoid modifying source files or silently overwriting existing output
     files.
 -   Keep the application, its configuration and conversion history local
@@ -111,6 +115,12 @@ capabilities are already implemented.
 
 ## Design Priorities
 
+The agreed normal validation approach prioritises fast metadata and
+container checks, track-preservation comparison and Dolby Vision RPU
+extraction/parsing. It deliberately avoids a second full video decode on
+the normal conversion path. Detailed commands, frame-count conventions
+and numerical tolerances remain technical verification tasks.
+
 The project will be developed with the following priorities:
 
 1.  **Preservation:** retain Dolby Vision dynamic metadata and the
@@ -131,11 +141,20 @@ The project will be developed with the following priorities:
 
 ## Project Status
 
-DVC is currently in the requirements and design stage. The functional
-requirements are being defined and reviewed before implementation
-begins. The existing PowerShell conversion workflow is the behavioural
+DVC is currently in the requirements and design stage. The core product
+behaviour, queue model, storage/recovery policies, validation approach
+and reporting/history expectations have been discussed and are being
+consolidated into the functional specification. The next planned step is
+a Codex audit of the README and functional requirements to identify
+contradictions, omissions, technical risks and unsupported assumptions.
+The audit must not implement the application.
+
+The existing PowerShell conversion workflow remains the behavioural
 reference for the initial implementation and will be used to verify
-parity on representative MEL and FEL sources.
+parity on representative MEL and FEL sources. Application updates are
+not to be installed while a queue is in progress; an unprocessed queue
+export/import facility is intended to provide a simple way to transfer
+not-yet-started work between DVC versions.
 
 No feature should be considered implemented or supported solely because
 it appears in this README. The detailed functional specification and
