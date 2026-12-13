@@ -8,9 +8,9 @@ processing workflow allow.
 
 The project is being designed around reliability, preservation and
 recoverability. It is intended to automate a technically involved
-conversion process, manage sequential batches of films, retain complete
-queue/activity history for later analysis, and recover safely from
-interruptions during long-running conversions.
+video-conversion process, manage sequential batches of films, retain
+complete queue/activity history for later analysis, and recover safely
+from interruptions during long-running conversions.
 
 ## Project Background and Objectives
 
@@ -22,19 +22,19 @@ converted the contents into MKV containers so that I can enjoy them
 through an NVIDIA Shield TV Pro or an equivalent network media streaming
 device.
 
-When preparing these MKV files, I aim to preserve the original viewing
-experience as closely as possible:
+The source MKVs may already have been prepared before they are given to
+DVC. That earlier preparation can include selecting audio and subtitle
+tracks. DVC itself is a video-only conversion operation: it must preserve
+all non-video streams and relevant MKV metadata present in the source,
+without filtering, selecting, embedding or transforming audio/subtitle
+tracks. This includes all audio and subtitle tracks, chapters,
+attachments, track order and associated metadata wherever technically
+possible.
 
--   Extract all English-language audio tracks, including lossless Dolby
-    Atmos, DTS:X or equivalent multichannel audio, alongside a selection
-    of supporting lossless and compressed audio tracks.
--   Extract all subtitle tracks and, where possible, embed forced
-    subtitles for non-English dialogue.
--   Preserve Dolby Vision dynamic HDR metadata, including the
-    information required for scene-by-scene or frame-by-frame HDR
-    presentation.
--   Preserve equivalent advanced HDR formats, such as HDR10+, wherever
-    supported by the source and conversion workflow.
+The broader media-library objective is to preserve Dolby Vision dynamic
+HDR metadata and other advanced HDR characteristics. HDR10+ support is
+not established by the current DVC conversion pipeline and must be
+specified separately before being treated as supported.
 
 The original UHD film files are often extremely large. Maintaining a
 substantial film collection at original disc sizes is impractical for my
@@ -69,8 +69,9 @@ DVC is intended to:
     processing path.
 -   Convert supported Dolby Vision Profile 7 sources to Dolby Vision
     Profile 8 while retaining the dynamic metadata.
--   Preserve the required audio, subtitle and other relevant MKV streams
-    during processing and remuxing.
+-   Preserve every non-video stream and relevant MKV metadata present in
+the source during video processing and remuxing; DVC does not perform
+track selection or preparation.
 -   Use hardware-accelerated video encoding where appropriate to produce
     high-quality compressed output.
 -   Process films sequentially, with queue management and progress
@@ -92,12 +93,16 @@ DVC is intended to:
 The initial conversion scope is focused on Dolby Vision Profile 7
 sources:
 
--   **Profile 7 MEL (Minimum Enhancement Layer):** process using the
-    agreed MEL conversion path.
--   **Profile 7 FEL (Full Enhancement Layer):** process using the agreed
-    FEL conversion path.
+-   **Profile 7 MEL (Minimum Enhancement Layer):** first supported
+    conversion path and the focus of the initial usable application.
+-   **Profile 7 FEL (Full Enhancement Layer):** planned for a later
+    development phase, after the WinForms UI and update mechanism are
+    operational. Until implemented, report as unsupported/not ready; do
+    not misreport it as a missing dependency.
 -   **Profile 8:** recognise as already being in the target profile and
-    skip conversion.
+    skip without conversion, validation or conversion log/performance
+    data collection. Only DVC recovery of its own interrupted conversion
+    may perform targeted Recovery Validation.
 
 The intended output naming convention is `<source name>_P8.mkv`, placed
 alongside the source MKV.
@@ -115,17 +120,19 @@ capabilities are already implemented.
 
 ## Design Priorities
 
-The agreed normal validation approach prioritises fast metadata and
-container checks, track-preservation comparison and Dolby Vision RPU
-extraction/parsing. It deliberately avoids a second full video decode on
-the normal conversion path. Detailed commands, frame-count conventions
-and numerical tolerances remain technical verification tasks.
+Conversion Validation is performed for DVC conversions before output
+publication and commit. It prioritises metadata/container checks,
+source-to-output track preservation, video-property/frame-count checks
+and Dolby Vision RPU extraction/parsing. It deliberately avoids a second
+full video decode. Profile 8 inputs are skipped and are not independently
+validated. Exact tool commands, frame-count conventions and numerical
+tolerances remain technical verification tasks.
 
 The project will be developed with the following priorities:
 
-1.  **Preservation:** retain Dolby Vision dynamic metadata and the
-    desired audio, subtitle and container characteristics wherever
-    supported.
+1.  **Preservation:** retain Dolby Vision dynamic metadata and preserve
+    every non-video stream and relevant container characteristic present
+    in the source; DVC is video-only and does not select tracks.
 2.  **Quality:** favour high-quality output over maximising conversion
     speed.
 3.  **Reliability:** handle external process failures, cancellation,
@@ -141,20 +148,28 @@ The project will be developed with the following priorities:
 
 ## Project Status
 
-DVC is currently in the requirements and design stage. The core product
-behaviour, queue model, storage/recovery policies, validation approach
-and reporting/history expectations have been discussed and are being
-consolidated into the functional specification. The next planned step is
-a Codex audit of the README and functional requirements to identify
-contradictions, omissions, technical risks and unsupported assumptions.
-The audit must not implement the application.
+DVC is currently in the requirements and design stage. The initial Codex
+audit identified policy conflicts and open decisions. Those decisions
+have now been reviewed and consolidated into the functional
+specification. The next planned step is a follow-up Codex consistency and
+technical audit of the revised README and functional requirements. The
+audit must identify remaining contradictions, omissions, technical
+risks and unsupported assumptions; it must not implement the application.
 
-The existing PowerShell conversion workflow remains the behavioural
-reference for the initial implementation and will be used to verify
-parity on representative MEL and FEL sources. Application updates are
-not to be installed while a queue is in progress; an unprocessed queue
-export/import facility is intended to provide a simple way to transfer
-not-yet-started work between DVC versions.
+The existing PowerShell conversion workflow remains unchanged and is
+the behavioural reference for the initial MEL implementation. MEL will
+be delivered first. The planned sequence is engine/infrastructure and
+dummy-step testing, MEL conversion and validation, WinForms UI, update
+mechanism/service, then FEL conversion and validation. Until FEL is
+implemented, FEL sources are reported as unsupported/not ready.
+
+Application updates are not installed while unfinished queue work or
+recovery data exists. Unstarted queues use Queue Export/Import. Paused,
+interrupted or partially processed queues use a separate Outstanding
+Work Export containing pending, failed and partially processed films;
+those items are reprocessed from the beginning in the new version.
+Completed films are excluded and their history/report data is preserved.
+
 
 No feature should be considered implemented or supported solely because
 it appears in this README. The detailed functional specification and

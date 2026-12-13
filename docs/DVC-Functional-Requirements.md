@@ -13,64 +13,62 @@ authorise coding.
 
 ## 1. Product purpose and principles
 
-DVC is a Windows desktop application that converts supported Dolby
-Vision Profile 7 MEL and FEL MKV sources into Profile 8 output. Profile
-8 sources are recognised and skipped.
+DVC is a Windows desktop application that converts supported Dolby Vision Profile 7 MEL sources into Profile 8 output in its first usable release. FEL support is planned after the WinForms application and update mechanism are operational. Profile 8 sources are recognised and skipped.
 
-Principles: - Modular, maintainable, reliable for long-running
-conversions and recoverable after interruption. - Quiet during normal
-operation; important failures must be clearly surfaced. - Private and
-low-impact, with no telemetry or unnecessary background activity. - Runs
-as a standard Windows user. - Distributed through a conventional Windows
-installer. - Existing PowerShell conversion script remains unchanged and
-is the behavioural reference until parity is demonstrated on
-representative MEL and FEL conversions. - Document deviations from the
-PowerShell behaviour. - Complete and review requirements before
-implementation. Ask Codex to audit requirements/design for gaps before
-coding; the audit must not implement anything.
+Principles:
+- Modular, maintainable, reliable for long-running conversions and recoverable after interruption.
+- Quiet during normal operation; important failures must be clearly surfaced.
+- Private and low-impact, with no telemetry or unnecessary background activity.
+- Runs as a standard Windows user.
+- Distributed through a conventional Windows installer.
+- The existing PowerShell conversion script remains unchanged and is the behavioural reference for MEL parity. FEL parity is assessed when FEL is implemented.
+- Document deviations from the PowerShell behaviour.
+- Complete and review requirements and obtain a Codex audit before implementation. The audit must not implement anything.
 
 ## 2. Source profiles and conversion behaviour
 
 ### 2.1 Profile 7 MEL/FEL
 
--   Profile 7 MEL follows the MEL conversion path.
--   Profile 7 FEL follows the FEL conversion path.
--   Both produce Profile 8.
--   The pipeline engine is domain-neutral: it orchestrates generic steps
-    and selected implementations; Dolby Vision-specific behaviour
-    belongs in modules/implementations.
+- Profile 7 MEL follows the MEL conversion path and is the first supported conversion path.
+- Profile 7 FEL follows the planned FEL conversion path, implemented only after the WinForms UI and update mechanism are operational.
+- Both paths target Profile 8.
+- Until FEL implementation is complete, FEL sources are reported as **Skipped – Unsupported** / **Not implemented yet**, not as missing-dependency failures. MEL processing remains available.
+- The pipeline engine is domain-neutral: it orchestrates generic steps and selected implementations; Dolby Vision-specific behaviour belongs in modules/implementations.
 
 ### 2.2 Profile 8
 
-Profile 8 is the target format, not an input conversion mode. When
-identified: - Mark **Already P8** / **Skipped**. - Do not encode,
-extract conversion intermediates, inject RPU, remux or modify the
-source. - Do not create a conversion working directory or output. -
-Continue to the next queue item. - This applies regardless of installed
-tools. - Full Validation is a separate, explicitly requested, read-only
-operation. - Profile identification alone does not prove file validity.
+Profile 8 is the target format, not an input conversion mode. When source analysis identifies Profile 8:
+- Mark **Already P8** / **Skipped**.
+- Do not encode, extract conversion intermediates, inject RPU, remux, validate or modify the source.
+- Do not create a conversion working directory or output.
+- Do not create a per-film conversion log, Conversion History record or Performance History measurement.
+- Include the item and outcome in the Queue Report and relevant queue Activity, but do not include it in conversion/performance log data collection.
+- Continue to the next queue item.
+- This applies regardless of installed tools or conversion-path readiness.
+- A queue containing only Profile 8 items is valid and completes normally without conversion work.
+- The only exception is recovery of a conversion for which checkpoint and intermediate data already exist. In that case, Recovery Validation must establish whether the expected Profile 8 output is valid before DVC can mark the conversion Completed.
+- There is no general-purpose Full Validation operation for arbitrary Profile 8 inputs.
 
 ### 2.3 Output
 
--   Final output sits alongside the source.
--   Name: `<source basename>_P8.mkv`, matching the existing PowerShell
-    pattern.
--   Intermediates and working data live under the configured working
-    root.
--   Never modify or delete the source.
+- Final output sits alongside the source.
+- Name: `<source basename>_P8.mkv`, matching the existing PowerShell pattern.
+- Intermediates and working data live under the configured working root.
+- Never modify or delete the source.
 
 ### 2.4 Existing output collision
 
-If the expected `_P8.mkv` already exists: - Inspect its Dolby Vision
-profile using the same profile-detection principle as source analysis. -
-If Profile 8, treat as already converted; do not overwrite. - If not
-Profile 8, or detection fails/is inconclusive, stop and report the
-collision. - Never automatically overwrite an existing output. - Profile
-8 detection does not replace Full Validation.
+If the expected `_P8.mkv` already exists:
+- Inspect its Dolby Vision profile using the same fail-closed profile-detection principle as source analysis.
+- If it is Profile 8, do not overwrite or treat it as a conversion performed by the current queue. Report **Already P8 – Output Exists**; do not run conversion or validation against it.
+- If it is not Profile 8, or detection fails/is inconclusive, report **Output Collision** and require user resolution. Never automatically overwrite.
+- For a new conversion, write to a unique temporary output. Run Conversion Validation against that temporary output, then publish it to the final name using an atomic/no-overwrite operation.
+- If another process creates the final path before publication, publication must fail safely. Retain the validated temporary output and report **Output Collision**; never replace the competing file.
+- Existing-output profile detection does not imply validation and does not make the existing file a Completed conversion.
 
 ## 3. Source analysis
 
-Source analysis is lightweight classification, not Full Validation.
+Source analysis is lightweight classification, not Conversion Validation or Recovery Validation.
 Initially reproduce the existing PowerShell behaviour:
 
 1.  `dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439`
@@ -94,72 +92,46 @@ analysis does not prove the entire source is valid.
 
 ### 4.1 Readiness lifecycle
 
--   Run readiness checks automatically at application startup.
--   Recheck dependencies immediately before starting a queue and before
-    resuming a paused queue. If a dependency version changed but remains
-    compatible, notify the user without requiring confirmation. If it
-    is no longer compatible, block only the affected MEL/FEL path.
--   Conversion/queue creation is enabled only when at least one
-    conversion path is ready.
--   Show a requirements overlay with details and remediation
-    instructions if something is missing/incompatible.
--   Provide **Re-check Requirements** to rerun all checks.
--   Cache successful readiness for the current application session; do
-    not repeat checks before every film or queue.
--   A new app launch checks again.
--   After an application update, check again on next launch.
--   External tool changes while DVC is closed are detected at next
-    startup.
--   Update-service unavailability must not block startup; dependency
-    checks are local.
+- Run local dependency readiness checks automatically at application startup.
+- Queue creation and file/folder addition are always available, independently of dependency readiness. Profile detection and the relevant path decision occur when each item reaches processing.
+- Recheck dependencies immediately before starting or resuming a queue. If a dependency version changed but remains compatible, notify the user without requiring confirmation. If it is no longer compatible, block only the affected conversion path.
+- A queue containing only Profile 8 items can complete even if no conversion path is ready.
+- Provide **Re-check Requirements** to rerun all checks.
+- Cache successful readiness for the current application session; do not repeat checks before every film.
+- A new app launch checks again. After an application update, check again on next launch.
+- External tool changes while DVC is closed are detected at next startup.
+- Update-service unavailability must not block startup or local dependency checks.
+- If a dependency becomes unavailable during a queue, safely stop/classify the affected active work, apply retry policy where appropriate, and pause remaining work that requires the unavailable path. An unaffected path remains eligible. Require an explicit requirements recheck and user-initiated resume. Never silently switch encoder or processing method.
 
-### 4.2 Requirements overlay
+### 4.2 Requirements and App Information
 
-Each dependency row shows: - Tool icon/logo where available, otherwise
-consistent DVC category icon. - Name and functional category
-(e.g. DEMUX, SCAN, RPU, ENCODE, FEL PROCESSING, MUX). - Brief purpose. -
-Detected installation status and version. - Minimum required version. -
-Official download/author website link. - Separate MEL and FEL status
-columns.
+The Requirements view/overlay shows each dependency's name, functional category, purpose, detected installation path/status/version, minimum required version, official download/author link, and separate MEL/FEL applicability/status. Use a tick for installed, executable and compatible; red cross for required but missing/incompatible/unable to execute; neutral dash when not required for that path. Provide concise MEL/FEL explanations.
 
-Use: - Tick: installed, executable and compatible for that path. - Red
-cross: required but missing, incompatible or unable to execute. -
-Neutral dash: not required for that path.
-
-Provide small information popups/tooltips explaining MEL (Minimum
-Enhancement Layer) and FEL (Full Enhancement Layer).
+A separate **App Information** view shows:
+- DVC application version and update status.
+- Registered third-party tool versions and compatibility status.
+- Distinct states for compatible, newer/untested, incompatible, missing and unable to determine version.
+- A manual **Check Again** action for application updates.
+- If update information cannot be retrieved, show a distinctive broken-network icon on the App Information navigation button and an explanatory warning beside the application version. Explain the known cause where available; do not conflate network/update-service failure with dependency failure.
+- The update check starts asynchronously during startup. Display the main UI without waiting; update the notification/status after the UI is visible and the check completes. Network failure must not leave a permanent checking state.
+- When an update is available, show a compact, collapsed one-line update notification at the bottom of the main window. Expanding it shows installed/latest version, release date, release notes and **Download Installer**. Download does not close the app; the user closes DVC and runs the installer. Repeat the collapsed notification on later launches until updated; remove it once updated.
+- App Information is read-only apart from update recheck and relevant requirements recheck actions. DVC does not install or update third-party tools.
 
 ### 4.3 MEL/FEL readiness rules
 
--   Evaluate requirements separately for MEL and FEL.
--   Shared dependency failures can affect both.
--   MEL-only installations can process MEL; FEL-capable installations
-    can process both if all relevant requirements pass.
--   DVC is ready to queue if at least one path is fully supported.
--   Users can add films without knowing their profile; profile is
-    identified when processed.
--   Profile 7 MEL proceeds only if MEL requirements pass.
--   Profile 7 FEL proceeds only if FEL requirements pass.
--   If the relevant path is unavailable, skip that film with an
-    explanatory Activity warning; record missing dependency details for
-    later retry. Status: **Skipped -- Requirements**, not a source
-    conversion failure. Continue queue.
--   Profile 8 is always skipped as Already P8, regardless of dependency
-    readiness.
+- Evaluate requirements separately for MEL and FEL.
+- Shared dependency failures can affect both paths.
+- MEL can be used when its own requirements pass, regardless of FEL readiness.
+- Profile 7 MEL proceeds only if MEL requirements pass.
+- Once implemented, Profile 7 FEL proceeds only if FEL requirements pass. Before FEL implementation, it is reported as **Skipped – Unsupported**, not as a dependency failure.
+- If an implemented path is unavailable, skip that film with an explanatory Activity warning; record missing dependency details for later retry. Status: **Skipped – Requirements**. Continue queue.
+- Profile 8 is always skipped as Already P8, regardless of dependency readiness.
 
 ### 4.4 Dependencies and version policy
 
-Dependencies include: - dovi_tool - FFmpeg and FFprobe - VapourSynth and
-VSPipe - FelBaker - MKVToolNix / mkvmerge
+Dependencies include dovi_tool, FFmpeg/FFprobe, VapourSynth/VSPipe, FelBaker and MKVToolNix/mkvmerge. FEL-only dependencies are not a release blocker for the initial MEL application.
 
-Exact executable locations, minimum versions and official URLs must be
-established. Do not treat illustrative UI versions/statuses as actual.
-
-Distinguish supported versions, newer untested versions (warn unless
-unsafe), older/incompatible versions (block affected path where
-correctness is at risk), and missing/non-executable tools. Record
-detected paths and versions. DVC does not install or automatically
-update third-party tools.
+Exact executable locations, minimum versions and official URLs must be established. Distinguish supported versions, newer untested versions (warn unless unsafe), older/incompatible versions (block affected path where correctness is at risk), and missing/non-executable tools. Record detected paths and versions. DVC does not install or automatically update third-party tools.
 
 ## 5. Pipeline architecture and execution
 
@@ -204,620 +176,372 @@ sleep prevention.
 
 All settings are global; no per-film overrides.
 
-  Setting                                                    Default
-  --------------------- --------------------------------------------
-  NVENC CQ                                                        22
-  NVENC preset                                                    P7
-  VapourSynth threads     Detected logical CPU count at first launch
-  Automatic retries                            2 additional attempts
-  Shutdown countdown                                      10 seconds
-  Working root                `<installation directory>\\Conversion`
+| Setting | Default |
+|---|---|
+| NVENC CQ | 22 |
+| NVENC preset | P7 |
+| VapourSynth threads | Detected logical processor count at first launch |
+| Automatic retries | 2 additional attempts |
+| Shutdown countdown | 10 seconds |
+| Working root | User-selected; initial default is a `Conversion` subfolder under the configured working location |
 
--   Detect logical CPU count at first launch; persist it as the initial
-    setting rather than silently recalculating every run. User can
-    change it.
--   Settings changes affecting pipeline outputs invalidate affected
-    stages and downstream dependants during recovery; unaffected valid
-    stages may be reused.
--   Settings are available while building a queue, but inaccessible
-    during processing, including between films.
--   Settings return when queue finishes or is safely terminated and app
-    returns idle.
+- Detect the number of logical processors (hardware threads) on first launch and persist that detected value as the initial VapourSynth thread setting. Do not silently recalculate the saved setting on later launches.
+- The VapourSynth thread rocker permits integer values from 1 through the detected logical-processor count, inclusive. Users cannot set more than the detected maximum. Display the detected count alongside the selected value.
+- Settings changes affecting pipeline outputs invalidate affected stages and downstream dependants during recovery; unaffected valid stages may be reused only when compatibility is positively established.
+- Settings are available while constructing a queue, but inaccessible during processing, including between films. Settings return when the queue finishes or is safely terminated and the application returns idle.
 
 ## 7. Working storage
 
-### 7.1 Installation and working root
+### 7.1 Installation, application data and working root
 
--   Default working root is a `Conversion` subfolder under installation
-    directory, e.g. `C:\\Apps\\DolbyVisionConverter\\Conversion`.
--   User can choose another working root.
--   Installation and working root may be on different drives.
--   Ensure locations are writable by a standard user; avoid a protected
-    default such as Program Files if it prevents ordinary writes.
+- Application binaries live in the user-selected installation directory.
+- All authoritative writable application data lives under `%LOCALAPPDATA%\DolbyVisionConverter\`, independent of the installation directory and writable by the standard user.
+- Local AppData contains Configuration, active Queue state/backups/checkpoints/recovery metadata, application Logs, Diagnostics, Conversion History, Performance History and update state.
+- The conversion working directory is user-selected and may be on a different volume from the source and installation. It contains conversion intermediates and temporary processing artefacts.
+- The default working location must be writable by a standard user; it must not depend on writing beneath a protected installation directory.
+- Final MKV output remains beside its source.
 
 ### 7.2 Film working directories
 
-Each film has an isolated subdirectory beneath the configured working
-root containing: - Checkpoint. - Per-film conversion log. - All
-conversion intermediates and temporary recovery artifacts.
-
-Final MKV remains beside source.
+Each film has an isolated subdirectory beneath the configured working root containing conversion intermediates and temporary processing artefacts. Authoritative queue/checkpoint/recovery metadata remains in Local AppData. Per-film transient conversion logs and temporary diagnostics may be held with that film's working data; failure/interruption data is retained. Queue History that cannot be written to its configured archive is held in a dedicated `Queue History Pending` folder inside the working directory.
 
 ### 7.3 Cleanup
 
-After successful conversion, final checks and output acceptance: -
-Delete entire film working directory, including intermediates,
-checkpoint and per-film log. - Never delete source or final output. -
-Report cleanup failure distinctly.
+After Conversion Validation passes, the output is safely published and the completion record is durably committed, delete the film's disposable working directory, including intermediates and transient per-film logs. Never delete source or final output. If cleanup fails, the film remains **Completed** with a separate cleanup warning; retain leftover files for later cleanup and continue the queue.
 
-Failed, cancelled or interrupted work retains necessary files,
-checkpoints and diagnostics. Profile 8 creates no conversion working
-directory.
+Failed, cancelled or interrupted work retains necessary intermediates and diagnostics. Profile 8 creates no conversion working directory.
 
 ### 7.4 Changing working root
 
--   Only allowed while constructing a queue, before processing starts.
--   Not allowed while queue is running or paused.
--   Select new root; verify access/capacity; create standard
-    `Conversion` subfolder and film directories for all films in queue
-    so far.
--   Update queued items to new root.
--   Remove corresponding old directories only if they are disposable,
-    unstarted work.
--   Preserve failed/interrupted retained data; prefer moving it to new
-    root.
--   If required move fails, abort root change and leave original
-    arrangement intact.
--   Treat migration transactionally: do not commit queue path changes
-    until directories are ready and retained data safely moved.
--   Never silently abandon old recovery folders.
--   Before moving anything, scan the destination for all potential
-    folder/file collisions and present a report for user resolution.
--   Require user intervention for every potential collision. DVC must
-    not automatically overwrite, merge, reuse or rename destination
-    content. The user may choose a different destination folder, choose
-    another working-root location, or cancel the migration.
--   Revalidate the destination immediately before migration. Do not
-    commit queue path changes until all required operations succeed.
--   If migration fails, preserve the original arrangement and all
-    recovery data; report any rollback/cleanup issue explicitly.
+- Only allowed while constructing a queue, before processing starts; not allowed while running or paused.
+- Pre-scan destination for all potential folder/file collisions and present them for user resolution. DVC must not automatically overwrite, merge, reuse or rename destination content.
+- Use staged cross-volume migration: copy required data to a destination staging area; verify copied files and checkpoint integrity; only then commit queue path changes. Retain original data until the destination is confirmed authoritative and usable.
+- Revalidate destination immediately before migration. If any stage fails, original arrangement remains authoritative. If a crash occurs, a migration journal/commit marker must allow safe completion or rollback without guessing.
+- Cross-volume rollback limitations must be handled explicitly; never delete the original copy before verified commit. Report incomplete rollback/cleanup clearly.
+- Queue History Pending is part of the working directory and migrates with it.
 
 ## 8. Storage capacity
 
-### 8.1 Queue estimate
+### 8.1 Per-volume estimates
 
-Initial planning estimate:
+- Do not use a single aggregate free-space allowance as proof that all required volumes have sufficient capacity.
+- Calculate capacity independently for every volume required for conversion writes: source/output volume and conversion working volume. Queue History/archive storage is assessed separately and is not a conversion pre-flight blocker because it has a non-fatal local pending-history fallback.
+- The initial release's estimates are MEL-only. FEL storage estimates are deferred until FEL implementation and representative FEL measurement.
+- Do not finalise multipliers or fixed safety margins from source MKV size alone. Audit the unchanged PowerShell MEL workflow to identify intermediate files and lifetimes, then perform a controlled representative MEL conversion while measuring peak additional usage and which files coexist.
+- Derive per-volume estimates and safety margins from measured peak usage. Keep the policy centralised in source code, not user-configurable, and document its assumptions.
+- Recalculate when queue contents or locations change and as successful films complete. Do not retain capacity allowance for work already completed.
+- Show required and available capacity for each relevant volume. Estimates are conservative planning values, not guarantees; runtime monitoring remains mandatory.
 
--   Initial estimate: `Required free space = (2 × sum of queued source
-    MKV sizes) + first film's source size`.
--   The formula is an internal implementation policy, centralised and
-    easy to adjust in source code. It is not a user-configurable setting.
--   Recalculate the estimate as the queue changes and reduce the
-    remaining allowance as each film completes successfully. The
-    treatment of the initial first-film reserve must be consistent with
-    the remaining unprocessed queue; do not retain a reserve for a film
-    that has already completed.
--   Show required and available space during queue construction and
-    processing.
--   This is a conservative planning allowance, not a guarantee. Actual
-    free-space monitoring and safe interruption remain mandatory.
+### 8.2 Insufficient space before processing or when adding
 
-### 8.2 Insufficient space when adding
-
--   Cancel proposed addition entirely; never partially add a folder
-    batch.
--   Prompt with required space, available space and shortfall.
--   Offer:
-    1.  Change Conversion folder to another location (only before
-        processing); check capacity for existing queue plus proposed
-        additions, create standard directory structure and safely
-        migrate/retain data.
-    2.  Cancel addition and return to queue to adjust it.
--   No working-root change while queue runs.
+- Before a film starts, refuse to start it if any volume required for that film lacks its calculated headroom.
+- Show estimated requirement, available space and shortfall for each affected volume. Leave the film queued and untouched; do not automatically skip it or move to the next film.
+- When a proposed folder addition exceeds capacity, cancel the entire proposed addition; never partially add it. Show required, available and shortfall, and offer a working-directory change where applicable or cancellation so the user can adjust the queue.
+- A working-root change is only allowed before processing and must safely migrate/retain required data.
 
 ### 8.3 Insufficient space during processing
 
--   Monitor free space periodically (approximately every 15 seconds
-    proposed) and before major file-producing operations.
--   Use the current calculated safety allowance as the low-space
-    threshold; the calculation is centralised source-code policy.
--   If breached: do not start another step; request safe stop of active
-    writer; allow bounded grace period then force terminate if needed;
-    reap all children; save checkpoint/diagnostics; mark **Interrupted
-    -- Insufficient Storage**; preserve intermediates; pause remaining
-    queue.
--   Do not automatically skip remaining films.
--   Require sufficient space before resume; revalidate interrupted step
-    and reuse only trustworthy artifacts.
--   Do not change working root while queue is active or paused.
--   If a required working/output drive disconnects, safely stop affected
-    processes, preserve valid checkpoints and work, and pause the queue.
-    Monitor for availability but never resume automatically; require an
-    explicit user Resume action and revalidate sources/artifacts first.
--   Queue History storage failure is non-fatal to conversion: warn,
-    retain the report safely and retry persistence when available.
+- Monitor actual free space during processing and before major file-producing operations. Polling interval and predictive thresholds must be verified against measured MEL write patterns; polling alone is not a guarantee.
+- If the source/output or conversion working volume breaches its safety threshold, do not start another step; safely stop the active writer with bounded grace then force termination if necessary; reap all children; save checkpoint/diagnostics; mark **Interrupted – Insufficient Storage**; preserve intermediates; pause the remaining queue.
+- Do not automatically skip remaining films. Require sufficient space and explicit user Resume; revalidate interrupted work and reuse only trustworthy artifacts.
+- If a required source/output or working drive disconnects, safely stop affected processes, preserve valid checkpoints/work and pause. Monitor for availability but never resume automatically.
+- Queue History archive storage failure is non-fatal to conversion. Save pending reports/Activity under `Queue History Pending` in the working directory and retry archive persistence. If both archive and fallback storage are unavailable/full, warn prominently and retain what can be safely retained; do not silently discard history or jeopardise conversion.
 
 ## 9. Queue management
 
-### 9.1 Adding
+### 9.1 Adding and discovery
 
--   One Add/Convert action; selected items determine files/folders.
--   Add individual MKVs or recursively scan selected folders, including
-    children.
--   One MKV: add immediately.
--   Multiple MKVs: show count and ask confirmation; cancellation leaves
-    queue unchanged.
--   User can add repeatedly.
--   Reject duplicate source paths within active queue.
--   Folder selection uses an expandable/collapsible folder tree.
--   Root checkbox selects/deselects all eligible descendants; folder
-    checkbox selects/deselects eligible descendants; individual MKV
-    checkboxes control individual files. Parent checkboxes show checked,
-    unchecked or indeterminate state.
--   All eligible MKVs are selected initially. Expanding/collapsing does
-    not change selection.
--   Files already queued remain visible, marked Already queued, with a
-    disabled checkbox. They count as discovered but not eligible to add.
--   Root/folder selection controls operate only on eligible files.
--   Scan summary reports discovered MKVs, eligible files, already queued
-    files, unsupported file types and inaccessible files/folders.
--   Scanning does not assess Dolby Vision profile or dependency
-    readiness; those are processing-time decisions.
+- One Add/Convert action; selected items determine files/folders. Add individual MKVs or recursively scan selected folders, including children.
+- One MKV adds immediately. Multiple MKVs show count and ask confirmation; cancellation leaves queue unchanged.
+- Queue creation and addition are independent of dependency readiness; files can be queued before profile/path suitability is known.
+- Folder scan creates a snapshot. Files subsequently added to or removed from the source folder do not silently alter the queue. A new scan is required to discover additions. A queued file that is moved/renamed/deleted remains queued and becomes **Unavailable** when its turn arrives until corrected.
+- Folder selection uses an expandable/collapsible folder tree. Root/folder checkboxes select/deselect eligible descendants; individual MKV checkboxes select files; parent checkboxes show checked, unchecked or indeterminate. Eligible MKVs are initially selected. Expansion/collapse does not change selection.
+- Already queued files remain visible as Already queued with disabled checkboxes. Scan summary reports discovered MKVs, eligible files, already queued files, unsupported file types and inaccessible files/folders.
+- Scanning does not assess Dolby Vision profile or dependency readiness; those are processing-time decisions.
+- Duplicate detection normalises absolute Windows paths case-insensitively and resolves relative paths. Where supported, use filesystem identity to recognise aliases such as mapped-drive/UNC paths, junctions and symbolic links. Do not hash file contents. If identity cannot be established, handle possible duplicates conservatively and visibly rather than silently assuming they are distinct.
 
 ### 9.2 Editing and order
 
-  Action                  Before start   While running
-  ----------------------- -------------- ---------------
-  Add files/folders       Yes            Yes
-  Remove pending item     Yes            Yes
-  Change pending source   Yes            Yes
-  Reorder                 No             No
-  Reset                   Yes            No
-  Modify active item      N/A            No
-  Change working root     Yes            No
-  Change settings         Yes            No
+| Action | Before start | While running |
+|---|---|---|
+| Add files/folders | Yes | Yes; append to end |
+| Remove pending item | Yes | Yes |
+| Change pending source | Yes | Yes |
+| Reorder | No | No |
+| Reset | Yes | No |
+| Modify active item | N/A | No |
+| Change working root | Yes | No |
+| Change settings | Yes | No |
 
--   Folder selection order defaults alphabetical; queue processes
-    displayed order.
--   New items append to end.
--   Pending items can be removed without confirmation or
-    changed/corrected.
--   Active item is locked.
--   Reset appears when an unstarted queue has at least one item;
-    disappears when processing starts; never affects active/pending
-    running queue.
--   Convert button changes to **Add More** while queue runs.
--   New selections append to running queue after multi-file
-    confirmation.
+- Folder selection order defaults alphabetical; queue processes displayed order. New items append to end.
+- Only pending films may be removed or have their source paths corrected while processing. Active, completed, failed, skipped and unavailable entries cannot be edited or removed from the active batch.
+- Convert button changes to **Add More** while queue runs.
 
 ### 9.3 Starting
 
--   One item: **Start Conversion**.
--   Two or more: **Start Queue**.
--   Start opens 10-second countdown overlay titled **Starting
-    Conversion** or **Starting Queue**.
--   Bold 10, 9, 8 ... 1 in same position, Stop button underneath.
--   Fade main window behind overlay.
--   Disable all other UI, buttons, controls and keyboard input; only
-    Stop remains interactive.
--   Stop immediately dismisses overlay and restores control.
--   On expiry, dismiss overlay and begin processing.
--   No external processes or partial conversion outputs before expiry.
--   Countdown must not block UI.
+- One item: **Start Conversion**. Two or more: **Start Queue**.
+- Start opens a non-blocking 10-second countdown overlay. Disable underlying input; only Stop remains interactive. No external processes or partial outputs before expiry.
+- Queue may contain only Profile 8 items and may start even if no conversion dependencies are ready.
 
 ## 10. Processing, outcomes, retries and controls
 
-### 10.1 Processing
+### 10.1 Processing and statuses
 
--   Sequential queue to avoid GPU contention.
--   Independent checkpoint per film.
--   Persistent queue; can append films while running.
--   Active film cannot be removed or changed.
+- Process films sequentially to avoid GPU contention. Maintain independent checkpoint/recovery metadata per film in Local AppData.
+- Queue may be extended while running. Active film cannot be removed or changed.
+- Terminal and working statuses include Pending, Analysing, Converting, Validating, Completed, Already P8, Already P8 – Output Exists, Skipped – Unsupported, Skipped – Requirements, Unavailable, Output Collision, Failed, Cancelled and Interrupted – Insufficient Storage.
+- Transient conditions such as Retrying, Pausing – Finishing Current Step, Waiting for User and cleanup warnings are shown as Activity/contextual indicators rather than adding unnecessary terminal statuses.
 
-Statuses include Pending, Analysing, Converting, Completed, Already P8,
-Failed, Cancelled, Skipped, Skipped -- Requirements, Interrupted --
-Insufficient Storage.
+### 10.2 Conversion completion and commit
 
-### 10.2 Successful transition
+A film is not Completed until all of the following have occurred:
+1. Conversion and muxing steps finish.
+2. Conversion Validation passes (or returns an explicitly accepted Warning outcome).
+3. Validated temporary output is published to the final output path using an atomic/no-overwrite operation.
+4. Completed status, checkpoint and Conversion History record are durably committed.
 
-On success: 1. Complete final validation. 2. Accept output. 3. Record
-timings and success. 4. Clean film working directory. 5. Mark Completed.
-6. Update Activity and estimate. 7. Automatically start next pending
-film.
+This is the conversion commit point. Before it, the film is unfinished; after it, it is Completed. Cleanup happens afterwards. Cleanup failure leaves the film Completed with a cleanup warning; retain leftovers and continue.
 
-Already P8 is marked Already P8 / Skipped with no conversion work, then
-queue continues.
+Already P8 is immediately reported and skipped with no conversion work or conversion/performance log data. Skipped – Unsupported, Skipped – Requirements, Unavailable and Output Collision are reported in the Queue Report but do not contribute to Conversion History or Performance History. Queue-level Activity may record these decisions without creating per-film conversion logs or performance measurements.
 
-Missing path-specific requirements produces Skipped -- Requirements,
-records missing dependencies and continues.
+### 10.3 Retry and failure classification
 
-### 10.3 Retry
-
--   Two automatic retries after the initial attempt by default.
--   Retry count is a global setting; default is two additional attempts.
--   Retry delay is not a user setting. It is an internal, centralised,
-    context-sensitive policy. The delay may vary by failure type and
-    attempt; Codex should recommend an appropriate strategy, including
-    backoff where justified.
--   Retry transient problems such as temporary network interruption,
-    file locks and temporary access failures.
--   Do not retry permanent errors such as invalid source, unsupported
-    profile, missing tools or validation failure due to bad output.
--   After retries exhausted, mark Failed and continue.
--   Failed items do not stop queue unless user terminates/cancels.
--   Preserve attempt diagnostics even if later retry succeeds.
--   Manual retry from Results.
--   Retry rechecks source and requirements, validates/reuses trustworthy
-    completed work, and retains prior diagnostics.
--   Missing source at its turn is an input/access failure; allow path
-    correction and retry.
+- Default: two automatic retries after the initial attempt, for safely restartable transient failures.
+- Retry delay is an internal, centralised, context-sensitive policy, not a user setting. Codex researches appropriate backoff and tool-specific classifications.
+- **Transient:** temporary file/network access or I/O failure, unexpected external-process exit without evidence of invalid input, or other recoverable failure. Retry up to the configured count if the step can safely restart.
+- **Permanent:** structurally invalid/corrupt source, unusable video, invalid command/parameters, source identity change, or genuine Conversion Validation failure. Do not retry automatically.
+- **Environmental/queue-level:** required source/working drive unavailable, insufficient storage, or a required dependency/GPU path unavailable after retries. Safely stop, preserve recovery and pause affected remaining work for user intervention.
+- Before retry: stop and reap failed processes and peers; remove/quarantine incomplete or untrusted artifacts; restore last trusted checkpoint; verify inputs; restart only when safe. Never blindly reuse partial output.
+- After retries exhausted, mark Failed and continue where the queue can safely proceed. Preserve attempt diagnostics even if a later retry succeeds.
+- Manual retry rechecks source and requirements, validates/reuses only trustworthy completed work and retains prior diagnostics.
+- If a source is missing/moved/renamed when its turn arrives, mark **Unavailable**, record the reason, continue to the next film and retain the entry for later path correction and retry.
 
 ### 10.4 Pause and terminate
 
-Pause: - Finish current step, save checkpoint, do not start next. - If
-between steps, pause immediately.
+**Pause:** Never interrupts or requests cancellation of a running process. Allow the current pipeline step and its processes to finish naturally, save checkpoint, then pause before starting the next step. If between steps, pause immediately. While waiting, show **Pausing – Finishing Current Step**. Terminate remains available.
 
-Terminate: - Confirmation required. - Dialog shows current film, step,
-elapsed and estimated remaining time where known. - Graceful stop where
-possible, bounded wait, forced termination if necessary. - Reap child
-processes, save recovery information, preserve work and diagnostics,
-leave queue resumable. - Never mark partial output complete. - App must
-not exit until child processes are reaped and state saved.
+**Terminate:** Requires confirmation showing film, step, elapsed time and ETA where known. Request graceful cancellation, wait a bounded period, then force termination if necessary. Reap all child processes, save recovery state, preserve intermediates/diagnostics and leave the queue resumable. Never mark partial output complete. The app cannot exit until children are reaped and state is saved.
+
+Pause/Resume and Terminate are available from both main window and system tray when appropriate.
 
 ## 11. Recovery and persistence
 
-### 11.1 Checkpoints
+### 11.1 Checkpoints and source identity
 
-Persist atomically: - Schema/pipeline versions. - Source identity. -
-Settings and relevant module/tool versions. - Step state. -
-Commands/arguments. - Input/output identities. - Validation
-level/results. - Failure/interruption details. - Timestamps.
-
-Normal source identity: full path, size and last-modified UTC. All
-three must match; no stronger fingerprinting or routine hashing.
+- Authoritative queue, checkpoint and recovery metadata is stored in `%LOCALAPPDATA%\DolbyVisionConverter\Queue`.
+- Persist atomically: schema/pipeline versions, source identity, settings and relevant module/tool versions, step state, commands/arguments, input/output identities, validation results, failure/interruption details and timestamps.
+- Source identity is exactly full absolute path, file size and last-modified timestamp in UTC. All three must match. Do not calculate content hashes or use stronger fingerprinting.
+- Open source files read-only. Do not unnecessarily lock them against ordinary access.
+- Recheck the same identity attributes before source analysis, before each major pipeline stage that reads the source, and before accepting final output. If any attribute changes during processing, stop and invalidate affected work; require a fresh conversion and do not reuse potentially contaminated intermediates.
 
 ### 11.2 Recovery
 
--   Starting the same conversion with a matching checkpoint triggers
-    recovery/resume behaviour.
--   Source identity is exactly: full path, file size and last-modified
-    timestamp in UTC. All three must match. If any differs, prior work
-    must not be reused; require a fresh conversion from the beginning.
--   Do not routinely hash very large source MKVs or escalate to stronger
-    fingerprinting. No stronger fingerprinting is currently required.
--   Validate completed outputs before reuse; never trust existence or
-    size alone.
--   If a process completed but its checkpoint commit did not, treat the
-    step as uncertain and validate its output.
--   Settings changes invalidate affected steps and downstream
-    dependants; preserve unaffected valid work only when compatibility
-    is positively established.
--   Missing/corrupt checkpoint: report and offer safe recovery or fresh
-    start; never guess.
--   Corrupt active queue: try last known-good backup; do not silently
-    start fresh.
--   Atomic queue write via temp, flush, replace, with backup.
--   Save queue on every meaningful change.
+- On recovery, all three source identity attributes must match before prior work can be reused. If any differs, require a fresh conversion from the beginning.
+- Validate completed steps and their artifacts before reuse; never trust existence or size alone.
+- If a process completed but its checkpoint commit did not, treat the step as uncertain and validate its output.
+- If checkpoint and intermediate files indicate a conversion had reached/created a Profile 8 output, perform targeted **Recovery Validation** against the expected checkpoint/conversion state before marking Completed. This exception applies only to DVC's own interrupted conversion recovery; it is not a general Profile 8 validation feature.
+- Settings changes invalidate affected steps and downstream dependants; preserve unaffected valid work only when compatibility is positively established.
+- Missing/corrupt checkpoint: report and offer safe recovery or fresh start; never guess. Corrupt active queue: try last known-good backup; do not silently start fresh.
+- Queue writes are atomic (temporary file, flush, replace, backup). Save on every meaningful change.
 
 ### 11.3 Unexpected shutdown
 
--   No auto-start with Windows; no startup task/service.
--   Next manual launch detects crash/power-loss abnormal termination.
--   Show polite recovery reminder with completed, failed, interrupted
-    and pending counts plus interrupted step.
--   Offer Review and resume, Remind me later, Discard unfinished batch
-    (confirmation).
--   Never resume automatically.
--   Intentional pause/termination restores paused/stopped state, not
-    abnormal warning.
+- No auto-start with Windows; no startup task/service.
+- Next manual launch detects crash/power-loss abnormal termination and offers a recovery summary with completed, failed, interrupted and pending counts plus interrupted step.
+- Offer Review/Resume, Remind Me Later and Discard Unfinished Batch (confirmation). Never resume automatically.
+- Intentional pause/termination restores paused/stopped state, not abnormal warning.
 
 ### 11.4 Single instance
 
-Launching another instance brings the existing window forward.
+- Enforce one DVC instance machine-wide across all Windows user accounts and sessions.
+- A second launch must not start another conversion engine or queue processor. If the existing instance is in the same interactive session, bring it forward; across another account/session, report that DVC is already running.
+- Do not expose one Windows user's queue, settings, paths, logs or media information to another user. Machine-wide exclusivity must not imply cross-user data access.
 
 ## 12. Progress and performance estimates
 
 ### 12.1 Current progress
 
-Show film, step number/total, step elapsed time, estimated total and
-remaining time where known. - Estimated progress = elapsed / estimated
-duration. - If FFmpeg frame progress is available, use it as primary;
-historical estimate secondary. - Clearly label estimates. - No history:
-elapsed time and indeterminate progress, no invented ETA.
+Show film, step number/total, step elapsed time, estimated total and remaining time where known. Estimated progress is elapsed/estimated duration. If FFmpeg frame progress is available, use it as primary; historical estimate secondary. Clearly label estimates. With no useful history, show elapsed time and indeterminate progress, not an invented ETA.
 
 ### 12.2 Queue duration
 
--   Estimate total queue duration before start and during processing.
--   Include active remaining time and all pending films.
--   Update when films are added/removed/changed.
--   Recalculate asynchronously without blocking UI.
--   Keep old estimate visible with **Recalculating...** while
-    recalculating.
--   Discard stale calculations if queue changes again.
--   If a film lacks history, mark total provisional/incomplete rather
-    than inventing an ETA.
+Estimate total queue duration before start and during processing, including active remaining time and pending films. Recalculate asynchronously when queue changes; keep previous estimate with **Recalculating…** and discard stale calculations. If a film lacks history, mark total provisional/incomplete.
+
+Use a fallback hierarchy: sufficiently sampled exact match across relevant factors; closest comparable group while progressively relaxing less important factors; broader path/resolution group; otherwise no ETA. Define minimum sample counts and matching/interpolation rules during implementation rather than inventing precision.
 
 ### 12.3 Performance history
 
--   Store successful completed step timings only;
-    failures/cancellations/interruption do not affect averages.
--   Group by film duration, MEL/FEL, resolution, step, CQ, NVENC preset,
-    VapourSynth threads, GPU model and material app/module/tool
-    versions.
--   Maximum 10 observations per category using agreed smoothing:
-    -   At 10 observations, replace oldest with average of previous 10.
-    -   Keep remaining nine and append new result.
-    -   This is smoothed cumulative-average sampling, not strict rolling
-        average.
--   Separate from queue/checkpoint and not a processed-file database.
+- Store successful completed step timings only. Failed, cancelled, interrupted, skipped and unavailable items do not contribute.
+- Group by duration, MEL/FEL path, resolution, step, CQ, NVENC preset, VapourSynth threads, GPU model and relevant application/module/tool versions.
+- Maximum 10 observations per category using the agreed smoothing concept. The exact calculation must be written as an explicit equation and example before implementation; do not interpret it as a conventional rolling average without confirming the intended recurrence.
+- Performance History is separate from queue/checkpoint state and is not a processed-file database.
 
 ## 13. Main application experience
 
-### 13.1 One-screen layout
+### 13.1 Main views and layout
 
-No tabbed application. Main screen includes Queue, current
-conversion/progress, Activity, controls, Settings, Results, readiness
-status and update notification.
+The main window provides four primary views: **Queue**, **Settings**, **Results** and **App Information**. Queue is the default working view. The layout remains compact and context-sensitive; show only controls relevant to the current view and queue state.
 
-The Queue is part of the main window and can be collapsed; when
-collapsed it shows queue count and current status. Activity is a
-separate, movable modeless window, not a collapsible main-window panel.
-It appears when a film begins processing and shows that film's events
-in reverse chronological order, with the active event at the top.
-Closing it hides it without affecting processing; the active queue
-item's Activity View control reopens it. It reappears for the next film
-at the remembered position. When a film finishes, its live Activity
-window closes. Historical Activity for a processed film opens in the
-same layout as a modal overlay over the main window. Activity history is
-retained in Queue History.
+Queue is collapsible and shows count/current status when collapsed. Activity is a separate movable modeless window, automatically shown when a film begins processing, with the active event at the top and prior events below. Closing it hides it without affecting processing; the active queue item's Activity View reopens it. It reappears for the next film at its remembered position. Historical Activity opens as a modal overlay over the main window. Main-window close/minimise and tray behaviour must not interrupt processing.
+
+Settings is a view within the main window, with vertically scrollable sections and all settings visible (no accordions). Unsaved changes are highlighted; saved values remain visible; Save/Revert appear when needed. Navigating away must not silently discard changes. Save validates and commits atomically.
+
+Results contains Last Queue Report, Conversion History and Performance History. App Information contains application version/update status and registered third-party tool versions/compatibility as defined in Section 4.2.
 
 ### 13.2 Quiet operation and status
 
--   Past Activity events monochrome.
--   Current operation highlighted with pipeline-step colour.
--   White = idle/finished; red = alert/failure; active step = its
-    colour; paused = muted current-step colour.
--   No Windows notifications/popups/sounds for normal activity or
-    completion.
--   Important failure when a film cannot be processed generates a
-    prominent alert, including while minimised.
--   No repeated routine step notifications.
--   Text accompanies colour; never rely on colour alone.
+- Past Activity events are monochrome; current operation is highlighted with pipeline-step colour.
+- White indicates idle/finished; red indicates alert/failure; active step uses its step colour; paused uses a muted current-step colour.
+- No Windows notifications, popups or sounds for normal activity or completion.
+- Important failure when a film cannot be processed generates a Windows notification, a prominent main-window alert, a prominent Activity alert where visible and a red tray indicator, including while minimised. Windows notifications can be muted independently from the in-app/tray alert.
+- A failure notification identifies the film, reason and whether the queue is continuing or paused. Clicking it restores DVC and the relevant film.
+- The red tray indicator remains until the user acknowledges the alert. Multiple unacknowledged failures are retained; a later failure reactivates the alert. Normal events do not clear failure alerts. Acknowledgement clears the alert state, not history or diagnostics.
+- No repeated routine step notifications. Text accompanies colour; never rely on colour alone.
+- Queue outcomes including Already P8, Skipped – Unsupported, Skipped – Requirements, Unavailable and Output Collision remain visible in reports, but only actual successful conversions contribute to conversion/performance data.
 
 ### 13.3 Tray
 
--   Same status colour as main window.
--   Simple icon recognisable at small sizes.
--   Single-click and double-click restore main window.
--   Right-click quick menu: Open, Pause/Resume, Terminate, Re-check
-    Requirements when appropriate, Settings when available, Exit when
-    safe.
--   Tooltip: film, step number/total, estimated progress and queue
-    position.
--   No flashing/attention animation during normal operation.
+- Same status colour as main window; simple icon recognisable at small sizes.
+- Single-click and double-click restore the main window where session permissions allow.
+- Right-click quick menu: Open, Pause/Resume, Terminate, Re-check Requirements when appropriate, Settings when available, Exit when safe.
+- Tooltip: current film, step number/total, estimated progress and queue position.
+- No flashing/attention animation during normal operation.
+- Machine-wide single-instance enforcement does not permit one Windows user to inspect another user's DVC session or data.
 
 ### 13.4 Window and shortcuts
 
--   Idle X closes normally.
--   Unstarted queue: X confirms before discarding.
--   Countdown: must Stop first; underlying close disabled.
--   Processing: X minimises to tray.
--   Use explicit Terminate to stop processing.
--   `Ctrl+A`: Add files/folders.
--   `Ctrl+,`: Settings.
--   `Esc`: close expanded panel or dismiss non-critical overlay.
--   Pause/Terminate are explicit controls, not keyboard shortcuts.
--   During countdown all underlying input is disabled.
--   Single-instance app.
+- Idle X closes normally. With an unstarted queue, X confirms before discarding.
+- During the start countdown, Stop must be used first; underlying close/input is disabled.
+- During processing, X hides to tray. Explicit Terminate is required to stop processing.
+- `Ctrl+A`: Add files/folders. `Ctrl+,`: Settings. `Esc`: close expanded panel or dismiss non-critical overlay.
+- Pause/Terminate are explicit controls, not keyboard shortcuts.
+- During countdown all underlying input is disabled.
 
 ### 13.5 Display and theme
 
--   Windows scaling 100--200% and beyond.
--   Resizable; remember window size/position; minimum usable dimensions.
--   Keyboard navigation and visible focus.
--   Light theme default.
--   Small star-style icon in Settings switches Light/Dark immediately.
--   Persist theme; apply across main window, overlays, dialogs, Activity
-    and tray menus.
--   Maintain contrast/status colours in both themes.
+- Support Windows scaling at 100–200% and beyond.
+- Resizable; remember window size/position and section sizes; maintain minimum usable dimensions.
+- Keyboard navigation and visible focus.
+- Light theme default; Light/Dark/Windows appearance preference applies across main window, overlays, dialogs, Activity and tray menus.
+- Maintain contrast/status colours in both themes.
 
 ### 13.6 Identity
 
--   Full name: Dolby Vision Converter.
--   Short name: DVC for compact areas.
--   Icon concept: stylised optical disc with DVC lettering; simplified
-    for tray.
+- Full name: Dolby Vision Converter.
+- Short name: DVC for compact areas.
+- Icon concept: stylised optical disc with DVC lettering; simplified for tray.
 
 ## 14. Results, reports and history
 
-The Results view contains three distinct areas: Last Queue Report,
-Conversion History and Performance History.
+The Results view contains Last Queue Report, Conversion History and Performance History.
 
-Last Queue Report contains all outcomes from the most recently completed
-queue run, including completed, failed, skipped, cancelled and
-interrupted films. It remains available until a subsequent queue run
-completes.
+**Last Queue Report** contains every item/outcome from the most recently completed batch, including Completed, Already P8, Already P8 – Output Exists, Skipped – Unsupported, Skipped – Requirements, Unavailable, Output Collision, Failed, Cancelled and Interrupted where applicable. A batch containing only skipped/unavailable items still produces a normal Queue Report. It remains available until a subsequent batch completes.
 
-Conversion History contains lightweight records of successful
-conversions, newest first. It is not a media library and has no search or
-filter requirement. Records include source profile, date, source/output
-sizes, reduction, duration, validation result (including warnings),
-processing settings, successful pipeline step timings and relevant
-external tool versions. It remains available after temporary working
-data is cleaned up.
+**Conversion History** contains successful DVC conversions only, newest first. It is not a media library. Records include source profile, date, source/output sizes, reduction, duration, validation result/warnings, processing settings, successful step timings and relevant tool versions. It remains after temporary working data is cleaned up.
 
-Performance History stores successful step timings only and supports
-future estimates. Failed, cancelled and interrupted timings do not
-contribute.
+**Performance History** stores successful conversion step timings only. Skipped, unavailable, failed, cancelled or interrupted items do not contribute.
 
 ### 14.1 Queue History
 
-Queue History is separate from the lightweight Conversion and
-Performance History. It stores complete batch reports and full per-film
-Activity history, including outcomes, validation details, warnings,
-timings, relevant settings, tool versions and diagnostics needed for
-later analysis. It does not retain large video intermediates or
-conversion temporary files.
+Queue History stores complete batch reports and per-film Activity history, including outcomes, validation details, warnings, timings, relevant settings, tool versions and diagnostics useful for later analysis. It does not retain large video intermediates.
 
-Retention is user-configurable with two modes: retain all history, or
-retain the last X complete queue batches. The default is the last 3
-batches. Retention applies to whole batches, not individual films. The
-current or unfinished batch must never be deleted by retention cleanup,
-even if this temporarily exceeds the configured limit.
+Retention modes: retain all, or retain the last X complete batches; default last 3. Retention applies to whole batches. Active, paused, interrupted or otherwise unfinished batches and pending-to-archive history are never removed by retention cleanup.
 
-Queue History has a separate folder and a configurable location,
-including a secondary drive or network-accessible storage. Check write
-access and report unavailability. If the Queue History destination is
-unavailable, conversion and recovery must not be jeopardised; retain the
-report safely and retry persistence when possible, with a visible
-warning. History location migration must be collision-aware and
-transactional.
+Queue History has a separate configurable local or network/NAS archive location. Archive unavailability is non-fatal to conversion. Save unsaved reports and Activity in `Queue History Pending` inside the conversion working directory, retry archive persistence when available, and retain the local copy until destination save is verified. If both locations are unavailable/full, warn prominently, preserve what is possible and never silently discard history. The pending folder is included in working-directory migration.
 
 ### 14.2 Export
 
-Initial export formats (designed to remain extensible in future
-versions):
-- Queue Report: HTML and CSV.
-- Conversion History: CSV.
-- Performance History: CSV.
+Exports are user-initiated and non-destructive.
 
-Export is user-initiated. Report generation must not be tightly coupled
-to a single output format.
+| Data | Formats | Scope |
+|---|---|---|
+| Queue Report | HTML, CSV | One selected batch or all archived batches |
+| Conversion History | CSV, JSON | All records or selected completion-date range |
+| Performance History | CSV, JSON | All records or selected date range |
+
+Queue Reports are intended to be human-readable; no JSON Queue Report export is required. Conversion and Performance JSON use versioned schemas. CSV exports use stable documented column names. Exporting does not modify source records.
 
 ### 14.3 Queue export/import
 
-This is separate from general configuration backup/import. It supports
-only a queue that has not started. Export contains source paths, queue
-order and relevant queue settings. It excludes checkpoints, conversion
-intermediates, per-film logs and recovery state. Import previews the
-queue and rechecks source availability and dependencies. Paused or
-interrupted queues are not eligible; their recovery cannot be migrated
-through this facility.
+Unstarted Queue Export/Import is distinct from configuration backup and from the unfinished-work export required for application updates. It supports an unstarted queue only and includes source paths, queue order and relevant queue settings; excludes checkpoints, intermediates, per-film logs and recovery state. Import previews the queue and rechecks source availability and requirements.
+
+### 14.4 Completed batch finalisation
+
+When every item reaches a terminal outcome, finalise the batch, persist the Queue Report and relevant history, archive Queue History (or retain it in Queue History Pending), and make the queue available for a new batch. A batch containing only Already P8, Skipped, Unavailable or collision outcomes still gets a Queue Report. Those outcomes do not contribute to conversion/performance logs. Do not overwrite the previous report when a new batch is merely started.
 
 ## 15. Updates
 
--   Automatically check for new DVC release at startup.
--   Update service unavailable must not block use.
--   No forced or silent installation.
--   An application update must never be installed/applied while a queue
-    is in progress, including safely paused or interrupted work.
--   Updates may be downloaded in advance; installation is deferred until
-    the queue is finished or safely terminated.
--   Do not promise cross-version migration of unfinished checkpoints.
--   Provide a separate unprocessed-queue export/import facility as a
-    way to move work to a newer DVC version. It is only for queues that
-    have not started; it includes source paths, order and relevant queue
-    settings, but excludes checkpoints, intermediates and recovery data.
-    Import rechecks source availability and dependencies.
--   New version appears as a small one-line extension at bottom of main
-    window, collapsed by default.
--   Clicking expands inline; shows installed/latest version, release
-    date, release notes and Download Installer.
--   Clicking again collapses.
--   Download does not close app; user decides when to close and run
-    installer.
--   Old version repeats collapsed notification on subsequent launches.
--   Banner disappears once updated; expanded panel pushes content, does
-    not obscure it.
--   Support in-place upgrade preserving settings, completed history,
-    Queue History and diagnostics. Do not install while a queue is in
-    progress, including paused/interrupted work.
--   Do not promise cross-version migration of unfinished checkpoints.
-    Codex must define pipeline/step/checkpoint versioning and safe
-    compatibility rules; never silently reuse incompatible work.
--   A separate unprocessed-queue export/import facility supports only
-    queues that have not started. It includes source paths, queue order
-    and relevant queue settings, but excludes checkpoints, intermediates,
-    per-film logs and recovery state. Import previews the queue and
-    rechecks source availability and dependencies. Paused/interrupted
-    queues are not eligible.
--   Readiness checks again after update on next launch.
--   If preservation cannot be guaranteed, refuse upgrade.
+- Start the application update check asynchronously during startup. Display the main UI without waiting; update the main-window notification/App Information status when the check completes. A failed/slow check must not block startup, readiness or conversion, and must not leave a permanent checking indicator.
+- App Information shows DVC version, update status, registered tool versions and compatibility. If update metadata cannot be retrieved, show a broken-network indicator on the App Information navigation button and a warning beside the DVC version explaining the known cause. Provide Check Again. Network and dependency failures have separate indicators.
+- No forced or silent installation. Installer download is user initiated; downloading does not close DVC. The user closes DVC and runs the installer.
+- Never install/apply an update while a queue is running, paused or interrupted, or while unfinished recovery data exists.
+- For an unstarted queue, use the normal unstarted Queue Export/Import facility before updating.
+- For a paused/interrupted/partially processed queue, offer an **Outstanding Work Export** containing all pending/unprocessed items, failed items and the partially processed active item. Preserve source paths, original order and relevant queue settings. On import into the new version, every exported item is treated as fresh work and reprocessed from the beginning; no checkpoint, intermediate, partial output or prior attempt state is migrated.
+- Exclude completed films from Outstanding Work Export. Before permitting update, persist completed-film Conversion History, Performance History, Queue Report and Queue History as usual. Completed records remain in the existing data and are preserved by the update.
+- The user may decline the update export and continue troubleshooting/retrying with the current version. Alternatively, create and verify the Outstanding Work Export, then update and reprocess outstanding/failed films with the new version.
+- Do not alter/delete the original queue or recovery data until the export is successfully created and verified and completed-film records are safely persisted. If export or persistence fails, block update and preserve original data.
+- The update may proceed only after the user has resolved the unfinished queue through the defined export path (or explicitly discarded the unfinished batch after clear confirmation). Never silently discard recovery data.
+- In-place upgrade preserves Local AppData settings, completed history, Queue History, diagnostics and pending data. Recheck dependencies on next launch.
+- Update metadata/manifest authenticity, installer signature and download integrity must be researched and verified. Service timeout, proxy and offline behaviour must be non-blocking.
+- Define application/data/checkpoint version compatibility; never silently reuse incompatible work. Do not promise cross-version checkpoint migration.
 
 ## 16. Installer and third-party tools
 
--   Conventional Windows installer/uninstaller.
--   Default `C:\\Apps\\DolbyVisionConverter`, user-selectable.
--   Start Menu shortcut by default; optional desktop shortcut.
--   No Windows auto-start, service or scheduled task.
--   Standard user for normal operation; installer may elevate only if
-    selected location requires it.
--   Installer checks ordinary-user write access.
--   Uninstaller preserves user data by default and asks before deleting
-    queue/checkpoints/history/logs/diagnostics.
--   In-place upgrades preserve user data.
--   Third-party tools installed independently; DVC detects/reports, does
-    not bundle or automatically update them.
+- Conventional Windows installer/uninstaller.
+- Default installation directory `C:\Apps\DolbyVisionConverter`, user-selectable. Binaries only; user data is separate in Local AppData.
+- Start Menu shortcut by default; optional desktop shortcut.
+- No Windows auto-start, service or scheduled task.
+- Standard user for normal operation; installer may elevate only if selected location requires it.
+- Installer checks ordinary-user write access to user data locations.
+- Uninstaller preserves Local AppData and working/recovery data by default and asks explicitly before deleting user data.
+- In-place upgrades preserve user data.
+- Third-party tools installed independently; DVC detects/reports, does not bundle or automatically update them.
 
 ## 17. Logging and diagnostics
 
-Application logs: - Persistent timestamped logs for startup, readiness,
-settings, queue, errors, versions. - Stored in application folder.
-
-Per-film logs: - Stored in film working directory. - Record steps,
-times, commands, working dirs, exit codes, validation and recovery
-decisions. - Capture stdout/stderr. - Deleted on successful cleanup;
-retained on failure/interruption.
-
-User-facing errors: - Concise understandable messages, not raw tool
-output. - Access to detailed diagnostics. - Important failure alert even
-minimised; normal completion remains quiet.
-
-Diagnostic export: - User-initiated ZIP of relevant logs, app details,
-tool versions/config and errors. - Exclude huge intermediates by
-default. - User chooses whether to share.
-
-Retention: - Failed/interrupted working data and diagnostics are
-retained independently until safely discarded by the user. - Application
-logs have fixed 30-day retention; this is not configurable. - Queue
-History retention is configured separately. - Diagnostic exports are
-created only at the user's request.
+- Application logs: persistent timestamped startup, readiness, settings, queue, update, error and version events, stored under `%LOCALAPPDATA%\DolbyVisionConverter\Logs`.
+- Authoritative queue/checkpoint/recovery metadata and diagnostic exports live under `%LOCALAPPDATA%\DolbyVisionConverter`.
+- Per-film transient conversion logs and intermediates live with that film's working data. Retain failure/interruption diagnostics; remove them after successful commit/cleanup, subject to cleanup warnings.
+- Queue-level Activity/report data includes queue decisions and outcomes. Profile 8, unsupported, requirements-skipped and unavailable films do not create per-film conversion logs or performance measurements.
+- User-facing errors are concise; raw tool output is in diagnostics. Important failures remain visible when minimised; ordinary completion remains quiet.
+- Diagnostic export is a user-initiated ZIP of relevant logs, app details, tool versions/configuration and errors; exclude huge intermediates by default. User chooses whether to share.
+- Application logs have fixed 30-day retention. Failed/interrupted working data and recovery information are retained independently until safely discarded. Queue History retention is configured separately.
 
 ## 18. Data layout
 
-Proposed structure:
+Application binaries are in the installation directory. All authoritative writable application data is in `%LOCALAPPDATA%\DolbyVisionConverter`:
 
-``` text
-DolbyVisionConverter\\
-├── DolbyVisionConverter.exe
-├── Configuration\\
+```text
+%LOCALAPPDATA%\DolbyVisionConverter\
+├── Configuration\
 │   ├── Settings.json
 │   └── UpdateState.json
-├── Logs\\Application\\
-├── Diagnostics\\
-├── Queue\\
+├── Queue\
 │   ├── ActiveQueue.json
-│   └── Backup\\
-├── History\\
-│   └── Performance.json
-└── Conversion\\
-    └── Film Name\\
-        ├── Checkpoint.json
-        ├── Conversion.log
-        └── Intermediates...
+│   ├── Checkpoints\
+│   └── Backup\
+├── Logs\Application\
+├── Diagnostics\
+└── History\
+    ├── ConversionHistory.json
+    └── PerformanceHistory.json
 ```
 
-Settings, application logs, queue/recovery state, performance history,
-update info and diagnostic exports live in installation folder. Film
-checkpoints/logs/intermediates live under configured working root. Final
-MKV beside source. Copying app folder should preserve local app data
-where permissions and external tool paths permit.
+The user-selected conversion working directory contains film-specific intermediate/temp files and `Queue History Pending`. Final `_P8.mkv` files remain alongside source MKVs. Queue History's configured archive can be local or network/NAS. Checkpoints/recovery metadata remain in Local AppData; intermediates they reference remain in the working directory and must be verified together during recovery.
 
 ## 19. Configuration backup/export and import
 
-This is a general configuration backup facility, separate from the
-unprocessed Queue Export/Import facility in Section 14.3.
+Configuration backup is separate from unstarted Queue Export/Import and Outstanding Work Export for updates.
 
-Export includes settings, preferences and performance history. It may
-include queue configuration/state only where doing so does not imply
-portable recovery checkpoints; unfinished recovery data is excluded.
-
-Exclude by default conversion intermediates, per-film checkpoints/logs
-and large diagnostics.
-
-Import: - Preview summary. - Require confirmation. - Back up current
-data before overwrite. - Validate settings/versions. - Never silently
-replace active queue or unfinished recovery.
+- Create a portable, compressed `.dvcbackup` archive with a manifest, application version, individual data-schema versions, content inventory and integrity checks.
+- Include settings/preferences, dependency path overrides, update preferences, Queue History configuration/retention preferences, Conversion History, Performance History and completed Queue Report records. Large Queue History archives may be backed up separately rather than embedded by default.
+- Exclude active/unstarted queue state, unfinished recovery/checkpoints, conversion intermediates, per-film working logs and large diagnostics by default. Never imply that recovery state is portable.
+- Restore is prohibited while an active, paused or interrupted/unfinished queue exists.
+- Restore preview shows source version, included data, settings changes and path differences. Backup settings take precedence after user confirmation. Paths unavailable on the destination must be flagged and corrected; rediscover dependencies rather than blindly copying machine-specific executable paths.
+- Design for cross-PC Windows portability. Validate hardware-dependent settings on destination; constrain VapourSynth threads to its detected logical-processor count (1..detected maximum).
+- Merge Conversion History and Performance History with destination records, using stable record IDs for duplicate detection; do not deduplicate by film name alone. Preserve existing records and original timestamps/settings/tool versions; report added, already-present and rejected records. Recalculate derived estimates/statistics as needed.
+- Use semantic versioning: major increments indicate incompatible changes; minor increments are backward-compatible feature/schema changes; patch increments are compatible fixes. Keep application version separate from each data-schema version. Older supported backup schemas migrate forward; a backup from a newer incompatible schema is rejected with explanation. Define supported migration window; never silently drop unknown data.
+- Before restore, create an automatic complete pre-restore backup of current configuration/history. Validate and apply transactionally; on failure, roll back and retain the original. Successful pre-restore backups remain available for user review/deletion. Never automatically delete the only known-good recovery backup.
 
 ## 20. Privacy and resource impact
 
@@ -831,112 +555,74 @@ replace active queue or unfinished recovery.
 
 ## 21. Shutdown after queue
 
-Options: - Never. - Shut down after all films succeed. - Shut down when
-queue finishes regardless of failures.
+Options: Never; shut down only if all films succeed; or shut down when the queue reaches a terminal state regardless of individual failures.
 
-Show selected policy before batch starts.
+- Completed and Already P8 count as successful outcomes for the all-succeed policy.
+- Skipped – Unsupported, Skipped – Requirements, Unavailable, Output Collision, Failed and Cancelled do not count as success.
+- A paused or interrupted queue, or any queue with work still outstanding, never triggers shutdown under either policy.
+- Show selected policy before batch starts.
+- After genuine queue completion, child processes exited and reports/history persisted, show a separate always-visible topmost countdown, even if main app is minimised. Default 10 seconds; configurable 10/30/60. User can cancel. If queue is extended or the dialog cannot be shown, do not silently shut down.
 
-When queue genuinely completes, all child processes have exited,
-cleanup/reporting complete: - Show separate always-visible topmost
-countdown, even if main app minimised. - Default 10 seconds;
-configurable 10/30/60. - User can cancel. - Cancel leaves app open and
-completed report intact. - If queue is extended while shutdown pending,
-cancel/avoid shutdown. - If dialog cannot be shown, do not silently shut
-down. - DVC controls its own countdown/cancellation rather than relying
-on standard Windows dialog.
+## 21A. Conversion Validation and Recovery Validation
 
-## 21A. Full Validation policy
+There is no general-purpose Full Validation operation for arbitrary Profile 8 files. Profile 8 source inputs are skipped without validation. Validation is performed only to establish the success or recoverability of DVC's own conversion.
 
-Normal Full Validation is designed to balance assurance against added
-runtime. It must not perform a second full video decode.
+**Conversion Validation** runs after normal conversion and before publication/commit. It must not perform a second full video decode. Use metadata/container inspection, source/output comparison, track inventory and output RPU extraction/parsing as technically supported.
 
-Mandatory normal checks should use inexpensive metadata/container
-inspection wherever possible: resolution, frame rate, aspect ratio,
-bit depth, chroma subsampling, colour primaries/transfer/matrix, duration
-(with technically justified tolerance), stream inventory and relevant
-container metadata. Compare source and output track-by-track, including
-audio, subtitles, chapters, attachments, names, languages, order and
-flags wherever technically possible. Critical loss/corruption is Fail;
-non-critical metadata discrepancies may be Warning.
+Mandatory principles:
+- Output is recognised as Profile 8.
+- Output RPU is extractable and parses successfully. Missing, corrupt or unexplained discontinuous RPU data is Fail.
+- Source/output frame counts must match. Any discrepancy is Fail unless technical research establishes a specific, safe, explicitly approved exception. An unexplained discrepancy is always Fail, even if duration appears unchanged.
+- Resolution, frame rate, aspect ratio, bit depth, chroma subsampling and colour characteristics (primaries, transfer, matrix) must be preserved. Unintended crop, resize, frame-rate or colour/HDR changes are Fail.
+- All source non-video streams are preserved: every audio and subtitle track, chapters, attachments and relevant container metadata. DVC is a video-only operation and must not filter/select/transform non-video streams. The user may already have prepared the source before DVC receives it; DVC preserves what is present.
+- Missing audio/subtitle tracks, chapters or attachments that existed in source are Fail. Changed codec, audio channel layout or subtitle format is Fail. Track order, names, language tags and default/forced flags differing are Warning unless technical evidence shows essential playback behaviour is compromised.
+- Bitrate and file size are expected to change and are reporting metrics only; they do not affect validation or create warnings.
+- Duration and metadata tolerances, legitimate remux rewrites, exact RPU/frame-count conventions and precise tool commands require Codex technical research and representative testing before implementation.
+- Record validation result as Pass, Warning or Fail. Fail prevents publication/acceptance and is not automatically retried when it represents a genuine integrity failure.
 
-Dolby Vision validation includes extracting the RPU from the completed
-output MKV and parsing it. Reuse the source RPU already extracted during
-conversion rather than extracting it again. Compare source and output
-RPU frame counts and establish expected coverage. Record validation
-runtime separately. Missing, incomplete or invalid RPU data is Fail.
-Classify anomalies using Pass/Warning/Fail according to severity;
-not every irregularity is automatically critical. Establish actual
-`dovi_tool` diagnostics and frame-count conventions through testing.
+**Recovery Validation** is a targeted check used only when DVC recovers an interrupted/uncertain conversion with checkpoint and intermediate state. It establishes whether the existing output/artifacts match the expected conversion state and are safe to accept or reuse. It is not a user-invoked validation service for arbitrary Profile 8 files.
 
-Use existing reliable frame counts where available; do not trigger an
-expensive full-stream scan solely to count video frames. No full video
-decode in normal validation. A full decode may be considered a separate
-optional diagnostic operation, not part of the happy path. Numerical
-tolerances and precise commands are Codex research items.
+Reuse the source RPU already extracted during conversion where available. Extract and parse RPU from the output MKV. Do not trigger a second full video decode. Codex must verify exact commands/fields, whether RPU extraction scans the complete stream, practical runtime and the correct treatment of RPU/frame-count conventions using representative MEL samples. FEL validation research is deferred until FEL implementation.
 
 ## 22. Implementation order and verification
 
-Before real conversion modules: 1. Common pipeline stages/abstractions.
-2. Engine, process runner, checkpoint/recovery with dummy steps and
-synthetic processes. 3. Test stdout/stderr, process exit, cancellation
-and child coordination. 4. MEL path. 5. FEL path. 6. Finalization/output
-validation. 7. Recovery and Full Validation. 8. WinForms/tray UI last.
+Implementation is staged to deliver a usable MEL application as soon as practical, with FEL deliberately deferred:
+1. Define domain-neutral engine contracts and common abstractions.
+2. Build pipeline engine and infrastructure: process runner, logging, checkpoints, recovery, queue orchestration and persistence.
+3. Test engine/infrastructure using dummy steps and synthetic processes, including stdout/stderr, exit, cancellation, child coordination, checkpoint races and crash recovery.
+4. Implement the complete MEL conversion path against the unchanged PowerShell baseline.
+5. Implement MEL Conversion Validation, safe output publication, commit and cleanup.
+6. Implement WinForms UI and tray integration to deliver a usable MEL application. FEL is shown as **Not implemented yet / Skipped – Unsupported** until its later implementation.
+7. Implement the application update mechanism/service: asynchronous startup check, App Information status, authenticated metadata, installer download/integrity, update restrictions and Outstanding Work Export/import.
+8. Implement FEL conversion modules and processing path.
+9. Implement FEL validation and recovery testing against representative sources.
 
-Test representative MEL/FEL parity against PowerShell, Profile 8
-short-circuit, output collision, source parsing/fail-closed,
-process/checkpoint race, crash/power-loss recovery, storage
-interruption, working-root migration, readiness combinations, queue
-editing/rolling additions, update/installer preservation, and UI
-responsiveness during estimate recalculation.
+The MEL release must be independently useful and must not wait for FEL. Test MEL parity against PowerShell, Profile 8 short-circuit, queue-only P8 behaviour, output collision/race, source identity mutation, process/checkpoint race, crash/power-loss recovery, per-volume storage interruption, working-root migration, queue editing, update/export preservation and UI responsiveness.
 
 ## 23. Technical research and verification for Codex
 
-The following are deliberate research/implementation questions, not
-permission to make unsupported assumptions. Codex should investigate,
-report evidence and recommendations, and identify risks before any
-implementation begins:
+These are research/implementation questions, not permission to make unsupported assumptions. Codex should investigate, report evidence/recommendations and identify risks before implementation:
 
-1. Exact Full Validation commands and fields for RPU integrity,
-   container/track inventory and metadata comparisons.
-2. Reliable source/output RPU and video frame-count conventions for MEL
-   and FEL; establish whether exact matching is valid before enforcing
-   it as a hard failure.
-3. Numerical tolerances for duration and metadata comparisons.
-4. Which checks can be performed from existing metadata without a full
-   video decode. Normal Full Validation must not decode the film again.
-5. Exact Profile 8 inspection command/parser for existing outputs.
-6. Exact minimum supported versions, executable discovery and official
-   download links for dovi_tool, FFmpeg/FFprobe, VapourSynth/VSPipe,
-   FelBaker and MKVToolNix/mkvmerge.
-7. Verify FFmpeg/NVENC arguments, tuning mode, CQ and preset behaviour
-   against the unchanged PowerShell baseline.
-8. Tool-specific transient/permanent failure classification and safe
-   contextual retry-delay policy.
-9. Validate the initial storage allowance against actual peak pipeline
-   usage. The formula is centralised source-code policy, not a setting.
-10. Robust transactional migration of working folders and Queue
-    History, including preflight collision detection, user resolution,
-    recheck before move, no automatic overwrite/merge/reuse/rename, and
-    rollback/preservation on failure.
-11. Pipeline, step, checkpoint and schema versioning. Never silently
-    reuse work whose compatibility cannot be established. Application
-    updates are not installed while a queue is in progress.
-12. Installer technology, release manifest, installer authenticity,
-    signature and download integrity.
-13. Detailed Queue Report fields and retention representation.
-14. Full Validation user experience for independently validating an
-    existing P8 file and storing its report.
-15. Safe behaviour when Queue History storage is unavailable and when
-    a storage device disconnects during conversion.
-16. Exact retry, CQ and VapourSynth thread numeric bounds; recommend
-    technically justified limits rather than inventing arbitrary ones.
+1. Exact MEL Conversion Validation and Recovery Validation commands/fields for RPU integrity, container/track inventory and metadata comparison.
+2. MEL source/output RPU and video frame-count conventions; verify when exact equality is valid. Any exception to exact frame-count equality requires evidence and explicit approval.
+3. Numerical tolerances for duration/metadata and legitimate remux-induced metadata rewrites.
+4. Which MEL checks can be performed without a second full video decode; measure RPU extraction/validation overhead on representative MEL sources.
+5. Exact Profile 8 inspection command/parser for source classification and existing output collision handling.
+6. MEL dependency minimum versions, executable discovery, compatibility evidence and official links. FEL-specific dependencies are researched when FEL implementation begins.
+7. Verify FFmpeg/NVENC arguments, tuning mode, CQ and preset against the unchanged PowerShell baseline.
+8. Tool-specific transient/permanent/environmental failure classification and contextual retry-delay policy.
+9. Audit PowerShell MEL intermediate file lifecycle and run a controlled representative MEL conversion to measure peak additional storage by source/output volume and working volume. Derive per-volume safety margins from measured coexistence and write patterns. Do not invent multipliers from source size. FEL measurement is deferred.
+10. Robust staged cross-volume working-directory migration, including staging, verification, commit marker, crash recovery and rollback limitations.
+11. Pipeline/step/checkpoint/schema versioning and update export/import compatibility. Never silently reuse incompatible work.
+12. Installer technology, update manifest/service, metadata authentication, installer signature and download integrity, timeout/proxy/offline handling.
+13. Queue Report fields, archive representation and pending-history retry behaviour.
+14. Safe handling when Queue History archive and local pending storage are unavailable/full.
+15. Exact retry, CQ and VapourSynth thread bounds; VapourSynth rocker range is 1 through detected logical processor count.
+16. Duplicate filesystem identity support across Windows paths, mapped drives/UNC, junctions and symbolic links; machine-wide single-instance enforcement without cross-user data exposure.
+17. Versioned `.dvcbackup` schema migration, cross-PC restore, stable history record identifiers, merge semantics and transactional rollback.
+18. Define performance-estimate matching/sample thresholds and the exact agreed smoothing equation/example before implementation.
 
 ## 24. Explicit non-goals
 
-DVC is not intended to be: - A media library/catalogue. - A
-general-purpose workflow engine. - A cloud service. - A
-telemetry/analytics product. - A background Windows service. - An
-automatically updating application. - A tool that silently overwrites
-existing outputs. - A tool that automatically deletes failed/interrupted
-recovery data. - A tool that automatically starts conversions after
-launch or recovery.
+DVC is not intended to be: a media library/catalogue; a general-purpose workflow engine; a cloud service; a telemetry/analytics product; a background Windows service; an automatically installing/updating application; a tool that silently overwrites existing outputs; a tool that silently discards failed/interrupted recovery data; a tool that automatically starts conversions after launch/recovery; a media-track selection/preparation tool; or a general-purpose validator for arbitrary Profile 8 files.
+
