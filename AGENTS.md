@@ -75,3 +75,13 @@ Follow the staged order in the Functional Requirements and C# Implementation Pla
 ## Workflow and open technical questions
 
 Read the docs and inspect the repository before editing. Reconcile the pipeline doc against the current script. Report conflicts and open questions; do not silently settle product policy. Research exact validation commands/frame-count/tolerances, Windows atomic publication and persistence semantics, source read race limits under accepted metadata identity, tool versions, retry classification, per-volume storage, installer/update integrity and schema compatibility. Test only the authorized scope and report what actually ran and what remains untested.
+
+## Agreed workflow rules (authoritative details in Functional Requirements)
+
+- Store Queue History Pending in persistent Local AppData, outside disposable per-film working directories. Film cleanup must never delete the only unarchived batch history copy.
+- Outstanding Work Export is non-destructive until successfully verified and the user explicitly confirms retirement of local unfinished queue/recovery data. Block update while unfinished recovery state remains; preserve completed history.
+- Failed and Unavailable records remain historical. Explicit correction/retry creates a new traceable attempt, rechecks source identity/requirements, and reuses only trusted recovery data.
+- Distinguish Pause, Terminate/Interrupted, Cancelled and abnormal shutdown. Terminate preserves resumable recovery; Cancelled is not resumable; pause occurs between completed steps.
+- Record Profile 8 dovi_tool source-analysis outcomes and unrecognised output in persistent queue-level Activity, not per-film conversion logs or working directories.
+- Do not alter the open technical research questions listed in the Functional Requirements without evidence and explicit agreement.
+

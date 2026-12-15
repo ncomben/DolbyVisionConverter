@@ -289,7 +289,7 @@ Failed, cancelled or interrupted work retains necessary intermediates and diagno
 
 - Process films sequentially to avoid GPU contention. Maintain independent checkpoint/recovery metadata per film in Local AppData.
 - Queue may be extended while running. Active film cannot be removed or changed.
-- Terminal and working statuses include Pending, Analysing, Converting, Validating, Completed, Already P8, Already P8 – Output Exists, Skipped – Unsupported, Skipped – Requirements, Unavailable, Output Collision, Failed, Cancelled and Interrupted – Insufficient Storage.
+- Terminal and working statuses include Pending, Analysing, Converting, Validating, Completed, Already P8, Already P8 – Output Exists, Skipped – Unsupported, Skipped – Requirements, Unavailable, Output Collision, Failed, Cancelled, Interrupted and Interrupted – Insufficient Storage.
 - Transient conditions such as Retrying, Pausing – Finishing Current Step, Waiting for User and cleanup warnings are shown as Activity/contextual indicators rather than adding unnecessary terminal statuses.
 
 ### 10.2 Conversion completion and commit
@@ -448,7 +448,7 @@ Queue History stores complete batch reports and per-film Activity history, inclu
 
 Retention modes: retain all, or retain the last X complete batches; default last 3. Retention applies to whole batches. Active, paused, interrupted or otherwise unfinished batches and pending-to-archive history are never removed by retention cleanup.
 
-Queue History has a separate configurable local or network/NAS archive location. Archive unavailability is non-fatal to conversion. Save unsaved reports and Activity in `Queue History Pending` inside the conversion working directory, retry archive persistence when available, and retain the local copy until destination save is verified. If both locations are unavailable/full, warn prominently, preserve what is possible and never silently discard history. The pending folder is included in working-directory migration.
+Queue History has a separate configurable local or network/NAS archive location. Archive unavailability is non-fatal to conversion. Save unsaved reports and Activity in persistent `Queue History Pending` under Local AppData, outside disposable per-film working directories; retry archive persistence when available and retain the local copy until destination save is verified. If both locations are unavailable/full, warn prominently, preserve what is possible and never silently discard history. The pending folder is included in working-directory migration.
 
 ### 14.2 Export
 
@@ -479,7 +479,7 @@ When every item reaches a terminal outcome, finalise the batch, persist the Queu
 - For an unstarted queue, use the normal unstarted Queue Export/Import facility before updating.
 - For a paused/interrupted/partially processed queue, offer an **Outstanding Work Export** containing all pending/unprocessed items, failed items and the partially processed active item. Preserve source paths, original order and relevant queue settings. On import into the new version, every exported item is treated as fresh work and reprocessed from the beginning; no checkpoint, intermediate, partial output or prior attempt state is migrated.
 - Exclude completed films from Outstanding Work Export. Before permitting update, persist completed-film Conversion History, Performance History, Queue Report and Queue History as usual. Completed records remain in the existing data and are preserved by the update.
-- The user may decline the update export and continue troubleshooting/retrying with the current version. Alternatively, create and verify the Outstanding Work Export, then update and reprocess outstanding/failed films with the new version.
+- The user may decline the update export and continue troubleshooting/retrying with the current version. Alternatively, create and verify the Outstanding Work Export, explicitly confirm retirement of local unfinished queue/recovery data, then update and reprocess outstanding/failed films with the new version.
 - Do not alter/delete the original queue or recovery data until the export is successfully created and verified and completed-film records are safely persisted. If export or persistence fails, block update and preserve original data.
 - The update may proceed only after the user has resolved the unfinished queue through the defined export path (or explicitly discarded the unfinished batch after clear confirmation). Never silently discard recovery data.
 - In-place upgrade preserves Local AppData settings, completed history, Queue History, diagnostics and pending data. Recheck dependencies on next launch.
@@ -657,3 +657,45 @@ These are research/implementation questions, not permission to make unsupported 
 ## 24. Explicit non-goals
 
 DVC is not intended to be: a media library/catalogue; a general-purpose workflow engine; a cloud service; a telemetry/analytics product; a background Windows service; an automatically installing/updating application; a tool that silently overwrites existing outputs; a tool that silently discards failed/interrupted recovery data; a tool that automatically starts conversions after launch/recovery; a media-track selection/preparation tool; or a general-purpose validator for arbitrary Profile 8 files.
+
+## 21C. Agreed queue-history, update, retry and termination clarifications
+
+The following policies are agreed and refine the earlier queue, update and lifecycle requirements above. Where older wording implies a different storage location or lifecycle, this section takes precedence.
+
+### Pending Queue History durability boundary
+
+- `Queue History Pending` is persistent application data, not part of a disposable per-film working directory. Store it under the DVC Local AppData data area (for example, alongside the authoritative queue/history data), with batch identity and enough metadata to associate it with its batch.
+- Per-film cleanup, working-root changes and film-directory deletion must never delete the only unarchived copy of a pending batch report or Activity history.
+- Archive persistence remains retryable. Retain the pending copy until the destination archive write has been verified. If both archive and local persistent storage are unavailable/full, warn, preserve what is possible and never silently discard history.
+- Pending batch history is not subject to per-film cleanup or ordinary working-directory retention. Its own lifecycle/retention and failure handling must be explicit and auditable.
+
+### Outstanding Work Export and update gate
+
+- Creating an Outstanding Work Export is non-destructive. The original queue, checkpoints, intermediates and recovery data remain authoritative and intact while the export is written and verified.
+- Verification must establish that the export is complete/readable and contains the required outstanding item list, original order, source paths and queue settings. A failed or uncertain export blocks update and leaves original data untouched.
+- After successful verification, ask the user explicitly to confirm retirement/discard of the local unfinished batch before allowing the update. Do not infer consent from starting or completing the export.
+- Only after that confirmation may DVC retire the local unfinished queue/recovery state. Completed-film history and Queue History must already be safely persisted and remain preserved.
+- The update gate is clear only when no unfinished queue or local recovery state remains. Declining confirmation leaves the original state available for continued troubleshooting/retry with the current version and blocks update.
+- The export is the user's portable handoff for reprocessing outstanding work as fresh work in the new version; it is not a checkpoint/recovery archive and does not promise continuation from intermediate work.
+
+### Retry/correction of terminal items
+
+- `Unavailable` and `Failed` items remain visible in their original batch/report as terminal historical outcomes. Their source path may be corrected and they may be explicitly retried.
+- A retry creates a new attempt in a new/current queue context; it must not rewrite the prior terminal outcome or erase its diagnostics. The new attempt references the originating item/batch for traceability.
+- Before retry, recheck source availability, the defined source identity (absolute path, size and last-write UTC), dependencies and requirements. Reuse recovery artifacts only when they are demonstrably associated with the same trusted attempt and pass the applicable recovery checks. Otherwise start the retry from the beginning.
+- Do not automatically retry terminal `Failed` or `Unavailable` items. Retry is a deliberate user action. Preserve prior diagnostics and record the correction/retry relationship in Queue Activity and the resulting report.
+
+### Termination, interruption and cancellation semantics
+
+- `Interrupted` is the general item outcome for an active conversion deliberately stopped by the user through Terminate, or stopped because the application must preserve an unfinished active attempt. Its checkpoint, intermediates and diagnostics remain available for recovery.
+- `Interrupted – Insufficient Storage` remains a more specific environmental interruption outcome where the queue is safely stopped for storage intervention.
+- Pause is not an item outcome: the active step finishes, the checkpoint is saved, and the queue remains paused before the next step.
+- User cancellation of an item is distinct from Terminate. A cancelled item is `Cancelled` and is not offered as resumable work; do not represent a cancellation as an interrupted attempt. Preserve diagnostics needed for the report, but do not promise resumable recovery for a cancelled item.
+- Unexpected process/application failure is detected on next launch and reported as an abnormal interruption; preserve recovery state and offer explicit review/resume rather than auto-resuming.
+
+### Profile 8 source-analysis diagnostics
+
+- Profile 8 source classification may invoke `dovi_tool` for the established short-sample extraction and profile inspection. It does not create a per-film conversion log or film working directory.
+- Record source-analysis activity, command identity, timing, exit status and relevant stdout/stderr in persistent queue-level Activity. Record failures, malformed/unrecognised output and fail-closed classification decisions there as well.
+- Profile 8 classification remains a skip decision; it does not trigger conversion, RPU injection, remuxing, output creation or general-purpose Profile 8 validation.
+

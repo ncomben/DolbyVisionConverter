@@ -155,3 +155,30 @@ The MEL release is independently useful. FEL parity is not a gate for it.
 - Exact Recovery Validation evidence required when source is missing/unavailable.
 - Exact validation tool commands, frame-count conventions, tolerances and retry classifications.
 - How to treat unsupported filesystem destinations where atomic publication is unavailable.
+
+## 13. Agreed lifecycle and persistence refinements
+
+### Pending history store
+
+`Queue History Pending` is part of persistent application data under `%LOCALAPPDATA%\DolbyVisionConverter`, not a child of a per-film working directory. Store it separately from disposable film intermediates. Archive writes are retried and the pending record is retained until the archive copy is verified. Film cleanup and working-root migration must not delete the only pending copy.
+
+### Outstanding Work Export transaction
+
+Export creation and verification do not mutate the source queue or recovery data. Verification checks readability/completeness and required queue/item metadata. After verification, obtain explicit user confirmation to retire the local unfinished batch. Only then may local unfinished queue/checkpoint/intermediate state be retired and the update gate opened. Completed records/history remain preserved. Declining confirmation or any export/persistence uncertainty blocks update and leaves recovery data intact.
+
+### Retry record model
+
+A Failed or Unavailable result is immutable history. Path correction and retry are explicit user actions that create a new attempt/queue item linked to the originating batch/item. Revalidate path, size, last-write UTC, dependencies and requirements. Reuse only artifacts associated with a trusted attempt and validated by recovery rules; otherwise restart from the beginning. Do not silently reset the old item.
+
+### Item and queue lifecycle
+
+- Pause: queue-level paused state; current step and children finish, checkpoint is persisted, then processing stops before the next step.
+- Terminate: active item becomes `Interrupted`; all child processes are reaped and recovery/checkpoint/diagnostics are preserved.
+- Cancel: item becomes `Cancelled`, is not resumable, and is distinct from an interrupted attempt.
+- Abnormal shutdown: detect on next launch, preserve state and offer review/resume; never auto-resume.
+- `Interrupted – Insufficient Storage` remains the specific storage interruption outcome.
+
+### Profile 8 analysis activity
+
+Profile 8 source classification records dovi_tool command identity, timing, exit status and relevant stdout/stderr in persistent queue-level Activity, including malformed/unrecognised output and fail-closed decisions. It creates no per-film conversion log or film working directory and remains a no-conversion skip.
+

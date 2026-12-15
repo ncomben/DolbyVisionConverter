@@ -153,3 +153,12 @@ Same-session second launch foregrounds the existing instance. Another Windows us
 Test pipeline ordering/conditions, MEL-first unsupported-FEL handling, P8 short-circuit, queue-only P8 behavior, dependency changes, process stdout/stderr and exit handling, pause/terminate, checkpoint corruption/invalidation, source identity mutation, publication races, crashes at each transaction boundary, Recovery Validation, cleanup failure, UI minimisation, single-instance isolation and sleep-prevention lifecycle.
 
 Compare the initial MEL conversion content/commands with the unchanged PowerShell baseline on representative MEL samples. FEL parity is not a gate for the MEL release and is assessed only when FEL is implemented. Record intentional deviations, especially Profile 8 skip behavior and safer output publication. Historical PowerShell behavior must not be rewritten to match the C# design.
+
+## 13. Agreed operational clarifications
+
+- Queue History Pending is persistent application data under Local AppData, outside disposable per-film working directories. Film cleanup and working-root migration cannot remove the only unarchived batch history copy. Retain pending data until archive persistence is verified.
+- Outstanding Work Export is non-destructive through write and verification. Only after verification and explicit user confirmation may the unfinished local queue/recovery state be retired for an update. Update is blocked while any unfinished recovery state remains; completed history is preserved.
+- Failed and Unavailable outcomes remain immutable historical records. Explicit retry/path correction creates a new attempt with traceability to the prior item; validate source identity and requirements, and reuse only trusted recovery artifacts.
+- Distinguish Pause (queue-level state), Terminate (active item becomes Interrupted and remains recoverable), Cancelled (not resumable), and abnormal shutdown (recovery offered on next launch). Keep `Interrupted – Insufficient Storage` as the specific storage interruption.
+- Profile 8 source-analysis diagnostics belong in persistent queue-level Activity, including dovi_tool command outcome and unrecognised/failure output. No per-film conversion log or film working directory is created for Profile 8 classification.
+

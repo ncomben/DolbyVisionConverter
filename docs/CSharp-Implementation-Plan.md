@@ -121,3 +121,14 @@ Do not change the PowerShell script to resemble the C# design. Do not claim FEL 
 - Pipeline/checkpoint/data schema versioning and compatibility/migration window.
 
 These are technical research tasks, not permission to invent product policy.
+
+## 13. Agreed workflow implementation requirements
+
+Implement and test these behaviors as part of queue/persistence, recovery, reporting and update work:
+
+1. Store pending Queue History in persistent Local AppData outside disposable film work directories; test that film cleanup and working-root migration cannot delete the only unarchived copy.
+2. Make Outstanding Work Export a verified, non-destructive operation. Require explicit confirmation before retiring local unfinished queue/recovery data; keep update blocked until that retirement is complete. Preserve completed history.
+3. Keep Failed/Unavailable historical outcomes immutable. Implement explicit path correction/retry as a new traceable attempt; recheck source identity and requirements, and reuse only trusted recovery artifacts.
+4. Model Pause, Terminate/Interrupted, Cancelled and abnormal shutdown distinctly. Test that Terminate preserves recoverable state, Cancelled is not resumable, and pause occurs only between completed steps.
+5. Persist Profile 8 source-analysis diagnostics in queue-level Activity, including command outcome and malformed/unrecognised output, without creating a per-film conversion log or work directory.
+

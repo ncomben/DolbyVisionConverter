@@ -174,3 +174,8 @@ No feature should be considered implemented or supported solely because
 it appears in this README. The detailed functional specification and
 subsequent implementation and test results will define the application's
 actual capabilities.
+
+## Agreed operational behavior
+
+Queue history pending records are kept in persistent application data, separate from disposable per-film working folders. Failed/Unavailable items remain in history and require an explicit, traceable retry. Terminate preserves an interrupted attempt for recovery; Cancelled work is not resumable. Outstanding Work Export does not delete recovery data unless it has been verified and the user explicitly confirms retirement before updating. Profile 8 classification diagnostics are retained in queue-level Activity while Profile 8 remains a no-conversion skip.
+

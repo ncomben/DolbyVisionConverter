@@ -336,3 +336,14 @@ Pause finishes the current step and child processes, checkpoints, then pauses be
 For the initial MEL release, compare representative MEL conversions against the unchanged PowerShell script for source analysis, command arguments/order, conversion content and resulting video/RPU behavior. Document intentional deviations separately: Profile 8 short-circuit, stronger validation, video-only stream-preservation requirements, safe temporary-output publication, no-overwrite behavior, and improved process/recovery handling. Do not make FEL parity a gate for the MEL release. Assess FEL parity only when FEL is implemented.
 
 The PowerShell sections above remain historical observations, including its Profile 8 processing path, direct final output writes and existing recovery cleanup behavior. Do not alter those observations to make them resemble the C# design.
+
+## 11. Agreed application workflow clarifications (target C# behavior)
+
+These are application lifecycle requirements, not changes to the observed PowerShell command sequence:
+
+- Profile 8 source classification diagnostics are written to persistent queue-level Activity, including `dovi_tool` execution outcome and unrecognised/failure output. Profile 8 still creates no per-film conversion log or film working directory and remains a no-conversion skip.
+- Queue History Pending must live in persistent Local AppData outside disposable per-film work directories. Per-film cleanup must not remove the only unarchived batch history copy.
+- Failed/Unavailable terminal results are retained historically. User-initiated correction/retry creates a new attempt and preserves prior diagnostics; revalidate source identity and only reuse trusted recovery artifacts.
+- Terminate produces a recoverable `Interrupted` active item; Pause is a queue state; Cancelled is not resumable. Storage interruption may retain the more specific `Interrupted – Insufficient Storage` outcome.
+- Outstanding Work Export remains non-destructive until verified and explicitly confirmed by the user. Local unfinished recovery data is retired only after confirmation; update remains blocked until no unfinished recovery state remains.
+
