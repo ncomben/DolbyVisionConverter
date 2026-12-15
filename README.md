@@ -137,8 +137,10 @@ The project will be developed with the following priorities:
     speed.
 3.  **Reliability:** handle external process failures, cancellation,
     storage limitations and application shutdown safely.
-4.  **Recoverability:** checkpoint meaningful stages and validate
-    existing work before reusing it.
+4.  **Recoverability:** checkpoint meaningful stages and use targeted
+    Recovery Validation only for DVC-owned artifacts from an interrupted
+    conversion before reusing them. Profile 8 source files are skipped;
+    arbitrary existing Profile 8 files are not independently validated.
 5.  **Transparency:** provide clear progress, status and diagnostics
     without hiding failures.
 6.  **Safety:** never overwrite source media, and do not silently
@@ -151,10 +153,7 @@ The project will be developed with the following priorities:
 DVC is currently in the requirements and design stage. The initial Codex
 audit identified policy conflicts and open decisions. Those decisions
 have now been reviewed and consolidated into the functional
-specification. The next planned step is a follow-up Codex consistency and
-technical audit of the revised README and functional requirements. The
-audit must identify remaining contradictions, omissions, technical
-risks and unsupported assumptions; it must not implement the application.
+specification. The second Codex audit identified stale target-design documents and several operational details. The revised document set now aligns the architecture, pipeline target design and implementation plan with the MEL-first release, the absence of general-purpose Full Validation, and the approved output publication/recovery transaction. A further consistency/technical audit is required before implementation; it must identify remaining contradictions, omissions, technical risks and unsupported assumptions, and must not implement the application.
 
 The existing PowerShell conversion workflow remains unchanged and is
 the behavioural reference for the initial MEL implementation. MEL will

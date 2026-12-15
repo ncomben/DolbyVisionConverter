@@ -1,176 +1,157 @@
-﻿# Dolby Vision Converter — Pipeline Technical Design
+# DVC C# Pipeline Technical Design
 
-## 1. Scope and architectural boundaries
+**Status:** Proposed technical design aligned to the 13 December 2026 Functional Requirements and subsequent approved decisions. This is a new consolidated design draft, not a claim that an earlier repository copy was directly edited. Low-level Windows/filesystem details marked open require research and testing before implementation.
 
-This is a design for the target C# engine and pipeline configuration. It does not describe current PowerShell behavior and does not define application code.
+## 1. Scope and governing decisions
 
-The engine is generic: it validates a pipeline, resolves conditions and dependencies, selects a compiled implementation for each step, executes the graph, coordinates recovery/checkpoints, and publishes events. It has no Dolby Vision profiles, MEL/FEL branches, tool commands, or media-specific assumptions.
+- First usable release: Profile 7 MEL conversion to Profile 8.
+- FEL is unavailable until after the WinForms application and update mechanism are operational. Represent it as a known but unimplemented path, producing `Skipped – Unsupported`, not missing-module/dependency failure.
+- Profile 8 source input is `Already P8`: no conversion work directory, per-film conversion log, conversion/performance record, extraction, encode, RPU injection, remux, validation or modification. Queue-level Activity/Queue Report records the skip. P8-only queues are valid.
+- No general Full Validation or arbitrary-existing-MKV validation service. `Recovery Validation` is restricted to DVC's own interrupted/uncertain conversion artifacts and must be associated through checkpoint facts.
+- DVC is video-only and preserves every non-video stream and relevant container information present in source.
+- `convert-dv.ps1` remains unchanged and is the exact command/ordering reference for MEL parity. FEL parity is deferred.
 
-A **pipeline step** is a configured orchestration node. A **step implementation** is compiled code that fulfills the node’s contract. The initial implementation registry is static and explicitly configured; dynamic assembly/plugin loading is out of scope.
+## 2. Components and responsibilities
 
-The initial engine runs steps sequentially. Dependencies and conditions are explicit so future ordering or implementation selection can change in pipeline configuration without rewriting orchestration logic.
+### Application/UI
 
-## 2. Pipeline definition model
+Owns presentation, user commands, settings and notifications only. It subscribes to engine events and can hide/minimise without stopping the engine. Same-session second launch foregrounds the existing window. Another Windows user/session exits with a generic already-running message; no cross-session signalling. IPC/lock ACLs must prevent access to another user's queue, settings, logs or media paths.
 
-The persisted definition has a schema version and pipeline ID. It consists of:
+### Queue coordinator
 
-- **Facts:** typed values produced by source analysis or supplied as validated configuration. Example: `source.dvProfile = 7`, `source.dvMode = FEL`.
-- **Step instances:** stable instance ID, step type, selected implementation ID, settings, input/output bindings, dependencies, condition, and enabled state.
-- **Entry points:** named operations that select a target artifact and a set of steps. At minimum, define `ConvertProfile7` and `ValidateExistingProfile8`.
-- **Artifact bindings:** logical names and media roles resolved to paths by the work/file service, not arbitrary paths embedded in module code.
+Processes films sequentially. Owns queue ordering, item statuses, queue-level Activity, pause-at-boundary, terminate, retry policy and batch finalisation. Queue creation/addition does not depend on conversion readiness. Each film has independent checkpoint/recovery state.
 
-Conditions use a constrained typed predicate model over declared facts and settings (for example equality, membership, all/any/not). Do not evaluate arbitrary code or expressions from JSON. Definition validation rejects unknown step/implementation IDs, unknown facts, type mismatches, missing dependencies, cycles, duplicate IDs, invalid implementation settings, or incompatible input/output bindings.
+### Pipeline engine
 
-Illustrative configuration shape (schema sketch, not executable JSON contract):
+Executes a typed, versioned graph of stable step IDs and implementation IDs. It is domain-neutral and does not contain Dolby Vision tool commands/profile rules. Sequential execution is default. Modules are statically compiled and registered; registry distinguishes `NotImplemented` from `UnknownImplementation`.
 
-```json
-{
-  "pipelineId": "DolbyVisionConversion",
-  "schemaVersion": 1,
-  "entryPoints": {
-    "convertProfile7": { "target": "conversion", "steps": ["analyze", "extract-rpu", "extract-hevc", "demux", "prepare-rpu", "encode-video", "tag-video", "inject-rpu", "validate-hevc", "mux", "validate-mkv", "cleanup"] },
-    "validateExistingProfile8": { "target": "existing-mkv-validation", "steps": ["validate-existing-mkv"] }
-  },
-  "steps": [
-    { "id": "analyze", "type": "SourceAnalysis", "implementation": "DolbyVisionSourceAnalysis", "dependsOn": [] },
-    { "id": "extract-rpu", "type": "ExtractSourceRpu", "implementation": "DoviRpuExtraction", "condition": { "fact": "source.dvProfile", "equals": 7 }, "dependsOn": ["analyze"] },
-    { "id": "demux", "type": "DemuxLayers", "implementation": "DoviLayerDemux", "condition": { "fact": "source.dvProfile", "equals": 7 }, "dependsOn": ["extract-hevc"] },
-    { "id": "encode-video", "type": "EncodeVideo", "implementationSelection": { "fact": "source.dvMode", "map": { "MEL": "MelNvenc", "FEL": "FelBakerNvenc" } }, "condition": { "fact": "source.dvProfile", "equals": 7 }, "dependsOn": ["prepare-rpu"] },
-    { "id": "validate-existing-mkv", "type": "ValidateExistingMkv", "implementation": "Profile8MkvValidator", "dependsOn": [] }
-  ]
-}
-```
+### Modules and services
 
-The sketch omits steps and bindings for brevity. The actual schema must not let configuration bypass required dependencies or validation. Selection maps must be exhaustive for eligible values; Profile 8 has no Encode Video implementation.
+Modules implement source analysis, extraction, MEL conversion, later FEL conversion, muxing, Conversion Validation and Recovery Validation. Shared services provide process execution, structured logging, checkpoint persistence, file/work directory handling, output publication, configuration/readiness, progress, cancellation and sleep prevention.
 
-### Profile 7 conversion entry point
+## 3. Step and implementation contracts
 
-The conversion entry point begins with lightweight source analysis. If analysis reports Profile 7, the configured graph continues through RPU/HEVC extraction, MEL/FEL preparation, selected Encode Video implementation, tagging, injection, elementary-stream validation, mux, final MKV validation, then cleanup after success.
+A step definition declares:
+- Stable step ID and display name.
+- Implementation ID and implementation version.
+- Typed conditions and dependencies.
+- Inputs/outputs and path ownership.
+- Prerequisites and readiness requirements.
+- Execute behavior, normal artifact checks, recovery validation/reuse policy.
+- Structured progress/events, failure classification and cancellation behavior.
 
-### Profile 8 source analysis result
+Pipeline configuration is versioned, constrained and typed. Do not execute arbitrary expressions or implement a general workflow language. Validate all referenced step IDs/dependencies before execution. A FEL implementation mapping is intentionally absent before the FEL phase; a FEL source classification returns the product-level unsupported outcome before trying to resolve a runtime dependency/module.
 
-Analysis uses the current PowerShell commands exactly:
+## 4. Source analysis and path selection
 
-```text
-dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439
-dovi_tool info -i <scratch>\RPU_sample.bin -s
-```
+Source analysis follows the initial PowerShell sample behavior:
 
-The inclusive limit requests 1,440 frames. Initially parse the info text with the existing regex-based approach: `Profile: 7 (FEL)` selects Profile 7 FEL; `Profile: 7 (MEL)` selects Profile 7 MEL; `Profile: 8` returns `AlreadyTargetFormat`. Any non-zero command exit, missing profile, or unrecognized output fails closed; never infer a mode. Record the resolved dovi_tool version in analysis diagnostics and command identity. Add parser tests for all recognized formats, missing profile, unexpected text, and command failure. The version-reporting mechanism must be confirmed against the supported dovi_tool build when implementing the resolver; do not assume a version command absent from the reference script.
+1. `dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439` (inclusive limit, up to 1,440 frames).
+2. `dovi_tool info -i <scratch>\RPU_sample.bin -s`.
+3. Match existing expected profile text for P7 FEL, P7 MEL or P8.
+4. Fail closed on non-zero exit, missing/malformed/unrecognised output.
 
-Analysis must not extract the full RPU or source HEVC. Full extraction begins only after positive Profile 7 MEL/FEL identification. When the result is Profile 8, the conversion request ends with an `AlreadyTargetFormat` outcome and a user-facing explanation. No conversion steps are selected; no conversion work directory/intermediates, encoded stream, injected RPU, or remuxed output are produced. A short-lived scratch sample may be used for analysis, but it is not a conversion artifact and is removed afterward.
+Source analysis is classification only. Full RPU and HEVC extraction begin only after positive MEL/FEL classification. P8 ends after analysis. The exact supported dovi_tool version-report command must be verified.
 
-This is an intentional C# deviation from the PowerShell baseline, which continues extracting, encoding, injecting and muxing Profile 8 inputs. The deviation is recorded as behavior change; do not claim parity for this path.
+## 5. Validation contracts
 
-## 3. Step and implementation contract
+### Normal Conversion
 
-The engine-level step contract should remain small and generic. A step definition declares:
+Runs a new conversion. Performs inexpensive preconditions, checks all child-process exit codes, and validates required step artifacts. File existence/non-zero length is insufficient by itself.
 
-- Stable step instance ID and generic step type.
-- Selected compiled implementation ID and implementation version.
-- Declared input/output artifact bindings.
-- Dependencies, condition, typed settings, and enabled state.
-- Whether it is required for the selected entry point.
+### Conversion Validation
 
-A compiled implementation provides:
+Runs after muxing against the publishable temporary MKV and before publication. It compares source/output and verifies:
+- Output recognized as Profile 8; output RPU extractable and parseable.
+- Source/output frame count equality unless a technically evidenced and explicitly approved exception is later adopted.
+- Resolution, frame rate, aspect ratio, bit depth, chroma subsampling and colour characteristics.
+- Preservation of every source audio/subtitle stream, chapters, attachments and relevant container metadata. Missing tracks/chapters/attachments, changed codec, audio channel layout or subtitle format are Fail; track order/names/language/default/forced flag changes are Warning unless evidence shows essential playback impact.
+- No second full video decode. Bitrate/file size are reporting metrics, not pass/fail criteria.
 
-- **Preflight:** validate its own prerequisites and resolve required inputs/configuration.
-- **Execute:** perform the operation with cancellation and structured progress/events.
-- **Validate:** validate declared outputs at Normal, Recovery, or Full level.
-- **Recovery assessment:** classify surviving outputs as reusable, rerunnable, or blocked, with reason/evidence.
-- **Invalidation declaration:** identify output artifacts and therefore dependent steps affected by changed inputs/settings/implementation identity.
-- **Cancellation contract:** stop work safely and report whether outputs may be partial.
-- **Diagnostics:** report commands/process identities and output references through shared services.
+Results: Pass, Warning or Fail. Fail prevents publication and is not automatically retried when it represents a genuine integrity failure. Exact commands, RPU coverage, frame conventions and tolerances remain open research.
 
-The implementation does not write checkpoints directly or invent its own process/log/file infrastructure. The engine owns scheduling and state transitions; shared services own process execution, checkpoint persistence, file/work paths, logging, configuration, progress and cancellation coordination.
+### Recovery Validation
 
-For Encode Video, `MelNvenc` and `FelBakerNvenc` are separate compiled implementations selected by the Profile 7 pipeline definition. No Profile 8 encoding implementation exists.
+Targeted only at DVC-owned artifacts for an interrupted/uncertain conversion. Inputs are the persisted conversion-attempt identity, checkpoint, source identity, recorded paths, prior trusted stage results, relevant settings/tool/module versions and surviving artifacts. It does not invoke a generic source validator or validate arbitrary P8 media.
 
-## 4. Recovery and checkpoint state model
+Reuse source RPU extracted during conversion where available; extract/parse RPU from the output candidate as needed. Do not perform a second full video decode. Research exact tool commands and what can be established if the source is unavailable. If source identity no longer matches, prior work cannot be reused and fresh conversion is required.
 
-Persist a checkpoint envelope containing checkpoint schema version, pipeline ID/schema version, source identity, relevant settings fingerprint, entry point, timestamps, and step records. Each step record contains step/implementation IDs and versions, state, attempt, input/output identities, command/configuration identity, validation records, timestamps, process diagnostics references, and interruption/failure details.
+## 6. Source identity and race limitations
 
-Suggested persisted states:
+Source identity is exactly full absolute path, file size and last-write UTC. Recheck before source analysis, before each major stage reading the source, before Conversion Validation and before publication/final acceptance. Any mismatch stops work and requires fresh conversion from the beginning.
 
-| State | Meaning |
+No full-file hash is required. This accepts the limitation that content could change while preserving those metadata values or between a check and a read. Do not claim content-level identity. Research practical Windows file-sharing/read consistency and document the achieved guarantee without changing the agreed fingerprint policy.
+
+## 7. Output staging and publication transaction
+
+### Paths
+
+- Ordinary intermediates: configured per-film working directory under the selected working root.
+- Publishable temporary MKV: unique temporary filename in the source directory, same volume and directory as final `<basename>_P8.mkv`.
+- Final output: `<source basename>_P8.mkv` beside source.
+
+### Normal transaction
+
+1. Check destination collision before conversion according to Functional Requirements.
+2. Before publication, persist attempt identity, unique temporary path, intended final path, source identity, relevant settings/tool versions and validation state in the checkpoint.
+3. Mux to the temporary MKV in the source directory. Never write directly to the final path.
+4. Run Conversion Validation against the temporary MKV.
+5. If Fail, do not publish. Preserve artifacts according to failure policy.
+6. If Pass/accepted Warning, publish with a same-directory/same-volume atomic rename that fails if destination exists.
+7. Persist Completed status, checkpoint and Conversion History as a distinct commit. Only after this commit is the film Completed.
+8. Cleanup intermediates after commit. Cleanup failure leaves Completed with warning and retained leftovers.
+
+### Windows/filesystem guarantees — open technical requirement
+
+Research and test the exact Windows API and semantics for same-volume atomic rename/no-replace, supported filesystems (local NTFS versus network/removable/other volumes), file-handle sharing, flushing file contents and directory metadata, and durability after power loss. Checkpoint, queue and history persistence also need explicit atomic replace/backup and flush semantics. Do not state a universal atomic/durable guarantee until verified. If required semantics cannot be guaranteed on the destination filesystem, fail safely; do not silently copy then delete across volumes.
+
+## 8. Crash recovery around publish/commit
+
+The checkpoint records the conversion-attempt identity and exact temporary/final paths before publication. Candidate association requires checkpoint/path/attempt evidence; a Profile 8 profile match alone is insufficient.
+
+| Files found after restart | Recovery action |
 |---|---|
-| Pending | Declared but not yet eligible to run. |
-| Ready | Dependencies and conditions are satisfied. |
-| Running | Execution was committed as started; completion has not been committed. |
-| Validating | Processes exited successfully; output validation is in progress. |
-| Completed | Required validation passed and the completion checkpoint was committed. |
-| Skipped | Condition was false or entry point excludes the step; reason recorded. |
-| Failed | Execution or validation failed. |
-| Interrupted | Cancellation/shutdown interrupted work, or a prior Running state is found at recovery. |
-| Invalidated | Previously completed result cannot be reused due to changed identity/dependency. |
+| Temporary only | Verify it belongs to the recorded attempt; run Recovery Validation. If valid, attempt no-overwrite publication without re-encoding. If invalid and positively incomplete/corrupt, quarantine and restart affected stage. If uncertain, preserve and ask user. |
+| Final only | Verify association with attempt and run Recovery Validation. If valid, complete commit without re-encoding. If association/validation is uncertain, preserve and ask user. |
+| Both | Validate final first. If it passes, complete commit and retain temporary until commit is safely recorded; then cleanup may remove it. If final fails, preserve both and require investigation. |
+| Neither | Resume from last trusted checkpoint, validating prior artifacts; rerun only missing/invalid affected stage. |
 
-A terminal conversion outcome such as `AlreadyTargetFormat` is a pipeline-run result, not a fake completed conversion step.
+Never overwrite or silently delete. If final and temporary differ unexpectedly or ownership is uncertain, require user intervention. Crash tests must cover process exit before checkpoint, rename before Completed commit, commit before history/archive persistence, and cleanup after commit.
 
-### Commit protocol and interruption window
+## 9. Queue Activity, dependencies and retry behavior
 
-1. Resolve pipeline, source identity, conditions, and dependencies.
-2. Before launching work, atomically persist the step as Running with attempt ID and input/command identity.
-3. Execute and await/reap all processes; persist diagnostics as they arrive.
-4. Transition to Validating and run the mode-appropriate validator.
-5. Atomically commit output identities, validation level/results, and Completed state.
+Queue-level Activity is stored with queue data under `%LOCALAPPDATA%\DolbyVisionConverter` and appears in Queue Report. P8 and requirements-skip events do not create per-film conversion logs, Conversion History or Performance History.
 
-If the process finishes but the final checkpoint write did not commit, recovery sees Running/Validating or a missing completion record. It does not assume failure or success based on file existence. The implementation’s Recovery assessment examines the surviving output, expected structure/content, input and command identity, and any available process diagnostic. It either marks the result Completed after validation, reruns it, or blocks for user intervention when safe action cannot be established. Rerun must first preserve or safely quarantine useful partial artifacts according to the file policy.
+If a dependency becomes unavailable during a queue, safely finish or interrupt active work according to classification, continue analysing later items, process those whose implemented paths remain available, and mark items requiring the unavailable path `Skipped – Requirements`. P8 remains processable without conversion dependencies. Do not silently switch encoder. Recheck before user-initiated retry/resume.
 
-Changed inputs, relevant settings, implementation version, command/configuration identity, or invalid outputs invalidate that step and graph descendants that consume its outputs. Unaffected upstream results remain reusable. Store the reason for every reuse, rerun, invalidation, or blocked decision.
+Pause completes the active step and all its child processes, checkpoints, then pauses before next step. UI says `Pausing after current step`; long steps may take considerable time. Terminate is the active-step stop mechanism: request graceful stop, bounded wait, force terminate if needed, reap all children, persist recovery state.
 
-## 5. Validation entry points and Profile 8 read-only path
+Before retry, inspect checkpoint/output; reuse only complete valid outputs, quarantine incomplete/corrupt intermediates, restore last trusted checkpoint and restart only affected stage. Two additional attempts for safely restartable transient failures. Genuine Conversion Validation integrity failure is not automatically retried. Recovery Validation may automatically quarantine/restart only when it positively identifies an incomplete/corrupt intermediate; uncertain cause requires user intervention.
 
-Validation is implemented by modules, not by a global media-specific engine routine. A validation record includes target artifact identity, validator implementation/version, requested level, start/end time, pass/fail result, checks performed, and diagnostic references.
+## 10. Process runner and persistence
 
-### Normal conversion validation
+Process runner launches hidden children, drains stdout/stderr asynchronously, records executable/arguments/working directory/process identity/times/exit codes/output, awaits all exits and reaps every child. For future FEL, VSPipe and FFmpeg are independent children; coordinate peer shutdown and inspect both exit codes.
 
-Run inexpensive preconditions and Basic checks required to advance the new conversion. Require successful process exits and module-specific basic output validity. Do not perform expensive full video scans by default.
+Checkpoint and queue records include schema/pipeline versions, source identity, settings, module/tool versions, step state, command identity, input/output identities, validation and failure/interruption details. Writes use temporary/flush/replace/backup patterns only after their Windows durability semantics are verified. Never infer completion from existence or size alone.
 
-### Recovery validation
+## 11. Build and verification order
 
-Assess whether each surviving output can safely satisfy its step. Recovery validation is about reuse trust and may be stronger than Basic checks. If incomplete or uncertain, rerun or block; never promote a Basic-only result to Full.
+1. Domain-neutral engine contracts/common abstractions.
+2. Engine/infrastructure: process runner, logging/Activity, checkpoints/recovery, queue orchestration/persistence.
+3. Dummy steps and synthetic-process tests, including transaction/crash races.
+4. MEL conversion against unchanged PowerShell baseline.
+5. MEL Conversion Validation, same-volume publication, commit and cleanup.
+6. WinForms UI/tray; FEL shown Not implemented.
+7. Update mechanism/service and Outstanding Work Export/import.
+8. FEL implementation and FEL-specific validation/recovery.
 
-### Full Validation entry point
+The MEL release is independently useful. FEL parity is not a gate for it.
 
-Accept an existing MKV path as a direct target. The `ValidateExistingProfile8` entry point invokes the container validator without running conversion source analysis or depending on extraction, encoding, injection, mux, or cleanup steps. It does not rewrite, rename, remux, or delete the target MKV. It does not create conversion intermediates. Separate logs, a validation report/checkpoint, and temporary read-only scratch extraction may be written outside the target media file; scratch data is cleaned after the validation attempt.
+## 12. Open technical decisions
 
-The validator must establish that the MKV meets agreed output criteria. A Profile 8 identification result alone is not a pass. At minimum, the design anticipates checking extractable Profile 8 RPU and frame count, plus agreed container/video metadata and track checks. Exact Full Validation acceptance criteria remain an approval item. Failed validation leaves the MKV untouched and returns a failed validation result with diagnostics.
-
-## 6. Independent process orchestration
-
-A step may contain one process or a coordinated process group. Each process has its own identity and progress stream. The process service asynchronously drains stdout/stderr and persists timestamps, executable, arguments, working directory, start/end, exit code, and relevant output. Progress events include step ID, implementation ID, process ID/role, and percentage or indeterminate status.
-
-For a process group such as FEL vspipe-to-FFmpeg:
-
-- Connect the producer output to consumer input without buffering the entire media stream to disk.
-- Drain each stderr independently while forwarding data.
-- Await every process and require every exit code to succeed before validation/completion.
-- On failure or cancellation, stop peers, close pipes, request graceful termination, wait a bounded interval, force termination if needed, then await/reap every child and finish draining output.
-- Record which process failed/cancelled and whether outputs may be partial.
-
-The UI observes engine events; process lifetime and cancellation are owned by the engine and process service.
-
-## 7. Initial implementation and verification order
-
-Keep the implementation order from the plan:
-
-1. Implement and exercise pipeline loading/validation, typed condition/dependency resolution, static implementation selection, event flow, and execution modes with dummy steps.
-2. Build/test process runner and process-group behavior using synthetic executables, including noisy stdout/stderr, hangs, non-zero exits, cancellation, peer failure, and child reaping.
-3. Build/test checkpoint commit, corruption handling, recovery assessment, interruption after process exit before completion commit, dependency invalidation, and Full Validation of an existing dummy artifact without execution.
-4. Implement the lightweight source-analysis step with the exact commands and fail-closed regex parser above; record dovi_tool version and add the specified parser tests. Then implement full RPU and HEVC extraction, gated on positively identified Profile 7, followed by Profile 7 MEL conversion stages.
-5. Implement FEL as a replaceable Encode Video implementation.
-6. Implement finalization, MKV validation, and success-gated cleanup.
-7. Verify Recovery and Full Validation against partial/interrupted artifacts and representative MEL/FEL outputs; record parity and deviations.
-8. Add Windows Forms/tray UI after engine execution is independent of UI lifetime.
-
-No dynamic module loading is needed for these stages.
-
-## 8. Decisions requiring approval
-
-1. **Output collision/recovery policy:** when may Recovery reuse, replace, or quarantine an existing final MKV, and when must it stop for user intervention?
-2. **Full Validation acceptance criteria:** required RPU, frame-count, dimensions, duration, color metadata, track inventory, audio/subtitle/chapter, and corruption checks.
-3. **Fingerprint strength:** which source/output cases require full or sampled content hashing beyond path, length, last-write time, and command/config identity?
-4. **Cancellation/shutdown policy:** graceful-stop timeout, force-termination policy, and whether the UI/application remains open until all child processes are reaped.
-5. **Read-only scratch/report location:** confirm whether temporary extraction and validation reports should default beside the source, in the configured work root, or in an application-managed cache. The target MKV remains unmodified in all cases.
-
-
+- Exact Win32/.NET APIs and filesystem compatibility for atomic no-replace rename and durable commit.
+- Queue/checkpoint/history atomic write, backup, flush and recovery semantics.
+- Whether and how source reads can be protected against concurrent writes without violating the no-hash identity policy.
+- Exact Recovery Validation evidence required when source is missing/unavailable.
+- Exact validation tool commands, frame-count conventions, tolerances and retry classifications.
+- How to treat unsupported filesystem destinations where atomic publication is unavailable.

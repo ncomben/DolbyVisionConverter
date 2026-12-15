@@ -101,11 +101,11 @@ analysis does not prove the entire source is valid.
 - A new app launch checks again. After an application update, check again on next launch.
 - External tool changes while DVC is closed are detected at next startup.
 - Update-service unavailability must not block startup or local dependency checks.
-- If a dependency becomes unavailable during a queue, safely stop/classify the affected active work, apply retry policy where appropriate, and pause remaining work that requires the unavailable path. An unaffected path remains eligible. Require an explicit requirements recheck and user-initiated resume. Never silently switch encoder or processing method.
+- If a dependency becomes unavailable during a queue, safely finish or interrupt the active step according to its failure classification. Continue analysing subsequent queue items. Process films whose implemented conversion path remains available; when an item requires the unavailable path, mark it **Skipped – Requirements**, record the missing dependency in queue Activity, and continue. Profile 8 items remain processable as Already P8 without conversion dependencies. Do not silently switch encoder or processing method. Recheck requirements before a later user-initiated retry/resume.
 
 ### 4.2 Requirements and App Information
 
-The Requirements view/overlay shows each dependency's name, functional category, purpose, detected installation path/status/version, minimum required version, official download/author link, and separate MEL/FEL applicability/status. Use a tick for installed, executable and compatible; red cross for required but missing/incompatible/unable to execute; neutral dash when not required for that path. Provide concise MEL/FEL explanations.
+The Requirements view/overlay shows each dependency's name, functional category, purpose, detected installation path/status/version, minimum required version, official download/author link, and separate MEL/FEL applicability/status. Use a tick for installed, executable and compatible; red cross for required but missing/incompatible/unable to execute; neutral dash when not required for that path. Before FEL implementation, its path is explicitly **Not implemented** (a distinct state), not missing/incompatible/not required; it must not block MEL. Provide concise MEL/FEL explanations.
 
 A separate **App Information** view shows:
 - DVC application version and update status.
@@ -297,10 +297,10 @@ Failed, cancelled or interrupted work retains necessary intermediates and diagno
 A film is not Completed until all of the following have occurred:
 1. Conversion and muxing steps finish.
 2. Conversion Validation passes (or returns an explicitly accepted Warning outcome).
-3. Validated temporary output is published to the final output path using an atomic/no-overwrite operation.
+3. The unique publishable temporary MKV is located in the source directory, on the same volume as the final destination. It is published to the final output path using a same-directory/same-volume atomic no-overwrite rename.
 4. Completed status, checkpoint and Conversion History record are durably committed.
 
-This is the conversion commit point. Before it, the film is unfinished; after it, it is Completed. Cleanup happens afterwards. Cleanup failure leaves the film Completed with a cleanup warning; retain leftovers and continue.
+This is the conversion commit point. Before it, the film is unfinished; after it, it is Completed. Before publication begins, persist the exact unique temporary path, intended final path and conversion-attempt identity in the checkpoint. Never overwrite an existing final path. If another process creates the destination before publication, retain the validated temporary MKV and report Output Collision. Cleanup happens after commit. Cleanup failure leaves the film Completed with a cleanup warning; retain leftovers and continue. The exact Windows API, filesystem assumptions, flush/durability semantics and crash guarantees for atomic publication and persistence remain technical research; if required same-volume no-replace semantics cannot be guaranteed, fail safely rather than silently copy/delete across volumes.
 
 Already P8 is immediately reported and skipped with no conversion work or conversion/performance log data. Skipped – Unsupported, Skipped – Requirements, Unavailable and Output Collision are reported in the Queue Report but do not contribute to Conversion History or Performance History. Queue-level Activity may record these decisions without creating per-film conversion logs or performance measurements.
 
@@ -310,15 +310,15 @@ Already P8 is immediately reported and skipped with no conversion work or conver
 - Retry delay is an internal, centralised, context-sensitive policy, not a user setting. Codex researches appropriate backoff and tool-specific classifications.
 - **Transient:** temporary file/network access or I/O failure, unexpected external-process exit without evidence of invalid input, or other recoverable failure. Retry up to the configured count if the step can safely restart.
 - **Permanent:** structurally invalid/corrupt source, unusable video, invalid command/parameters, source identity change, or genuine Conversion Validation failure. Do not retry automatically.
-- **Environmental/queue-level:** required source/working drive unavailable, insufficient storage, or a required dependency/GPU path unavailable after retries. Safely stop, preserve recovery and pause affected remaining work for user intervention.
-- Before retry: stop and reap failed processes and peers; remove/quarantine incomplete or untrusted artifacts; restore last trusted checkpoint; verify inputs; restart only when safe. Never blindly reuse partial output.
+- **Environmental/queue-level:** required source/working drive unavailable or insufficient storage requires safe interruption, preservation of recovery data and queue pause for user intervention. If a conversion dependency becomes unavailable, follow §4.1: continue analysing later items, skip only items requiring that unavailable path as Skipped – Requirements, and continue unaffected paths. A GPU/driver failure that prevents the active encode from safely continuing is handled as an environmental failure; do not silently switch to software encoding.
+- Before retry: stop and reap failed processes and peers; inspect the failed step's checkpoint and outputs; reuse only outputs demonstrably complete and valid; quarantine incomplete/corrupt intermediates; restore the last trusted checkpoint; verify inputs; restart only the affected stage when safe. Never blindly reuse partial output. A genuine Conversion Validation integrity failure is not automatically retried. If Recovery Validation positively identifies an incomplete/corrupt intermediate, quarantine it and restart the affected stage. If the cause is uncertain, preserve evidence and require user intervention.
 - After retries exhausted, mark Failed and continue where the queue can safely proceed. Preserve attempt diagnostics even if a later retry succeeds.
 - Manual retry rechecks source and requirements, validates/reuses only trustworthy completed work and retains prior diagnostics.
 - If a source is missing/moved/renamed when its turn arrives, mark **Unavailable**, record the reason, continue to the next film and retain the entry for later path correction and retry.
 
 ### 10.4 Pause and terminate
 
-**Pause:** Never interrupts or requests cancellation of a running process. Allow the current pipeline step and its processes to finish naturally, save checkpoint, then pause before starting the next step. If between steps, pause immediately. While waiting, show **Pausing – Finishing Current Step**. Terminate remains available.
+**Pause:** Never interrupts or requests cancellation of a running process. Allow the current pipeline step and its processes to finish naturally, save checkpoint, then pause before starting the next step. If between steps, pause immediately. While waiting, show **Pausing after current step** and make clear that a long-running step may take considerable time to finish. Terminate remains available as the explicit way to stop a hung or unwanted active step.
 
 **Terminate:** Requires confirmation showing film, step, elapsed time and ETA where known. Request graceful cancellation, wait a bounded period, then force termination if necessary. Reap all child processes, save recovery state, preserve intermediates/diagnostics and leave the queue resumable. Never mark partial output complete. The app cannot exit until children are reaped and state is saved.
 
@@ -332,14 +332,14 @@ Pause/Resume and Terminate are available from both main window and system tray w
 - Persist atomically: schema/pipeline versions, source identity, settings and relevant module/tool versions, step state, commands/arguments, input/output identities, validation results, failure/interruption details and timestamps.
 - Source identity is exactly full absolute path, file size and last-modified timestamp in UTC. All three must match. Do not calculate content hashes or use stronger fingerprinting.
 - Open source files read-only. Do not unnecessarily lock them against ordinary access.
-- Recheck the same identity attributes before source analysis, before each major pipeline stage that reads the source, and before accepting final output. If any attribute changes during processing, stop and invalidate affected work; require a fresh conversion and do not reuse potentially contaminated intermediates.
+- Recheck the same identity attributes before source analysis, before each major pipeline stage that reads the source, before Conversion Validation and before publication/final acceptance. If any attribute changes during processing, stop and invalidate affected work; require a fresh conversion and do not reuse potentially contaminated intermediates.
 
 ### 11.2 Recovery
 
 - On recovery, all three source identity attributes must match before prior work can be reused. If any differs, require a fresh conversion from the beginning.
 - Validate completed steps and their artifacts before reuse; never trust existence or size alone.
-- If a process completed but its checkpoint commit did not, treat the step as uncertain and validate its output.
-- If checkpoint and intermediate files indicate a conversion had reached/created a Profile 8 output, perform targeted **Recovery Validation** against the expected checkpoint/conversion state before marking Completed. This exception applies only to DVC's own interrupted conversion recovery; it is not a general Profile 8 validation feature.
+- If a process completed but its checkpoint commit did not, treat the step as uncertain and validate its output. Recovery is driven by persisted checkpoint/intermediate facts and recorded conversion-attempt identity, not by a general source-validation entry point. A Profile 8 profile match alone is not proof that a file belongs to the interrupted attempt.
+- If checkpoint and intermediate files indicate a conversion had reached/created a Profile 8 output, perform targeted **Recovery Validation** against the expected checkpoint/conversion state before marking Completed. This exception applies only to DVC's own interrupted conversion recovery; it is not a general Profile 8 validation feature. The checkpoint records the unique temporary output path and intended final path before publication. If only the temporary file exists, verify attempt ownership and Recovery Validate it; if valid, attempt no-overwrite publication without re-encoding. If only the final file exists, verify its association with the attempt and Recovery Validate it; if valid, complete the commit without re-encoding. If both exist, validate the final file first; if it passes, complete the commit and retain the temporary file until the commit is safely recorded, after which cleanup may remove it. If the final file fails, preserve both files and require investigation. If ownership is uncertain, files differ unexpectedly or validation fails for an unexplained reason, preserve evidence and require user intervention. Never guess, overwrite or silently delete potentially useful artifacts.
 - Settings changes invalidate affected steps and downstream dependants; preserve unaffected valid work only when compatibility is positively established.
 - Missing/corrupt checkpoint: report and offer safe recovery or fresh start; never guess. Corrupt active queue: try last known-good backup; do not silently start fresh.
 - Queue writes are atomic (temporary file, flush, replace, backup). Save on every meaningful change.
@@ -354,8 +354,9 @@ Pause/Resume and Terminate are available from both main window and system tray w
 ### 11.4 Single instance
 
 - Enforce one DVC instance machine-wide across all Windows user accounts and sessions.
-- A second launch must not start another conversion engine or queue processor. If the existing instance is in the same interactive session, bring it forward; across another account/session, report that DVC is already running.
-- Do not expose one Windows user's queue, settings, paths, logs or media information to another user. Machine-wide exclusivity must not imply cross-user data access.
+- A second launch must not start another conversion engine or queue processor. If the existing instance is in the same interactive session, bring it forward.
+- If launched from another Windows user/session, exit with a generic already-running message. Do not signal, message or otherwise communicate with the other session.
+- Do not expose one Windows user's queue, settings, paths, logs or media information to another user. Machine-wide exclusivity must not imply cross-user data access. Enforce appropriate per-user/session ACLs; a global mutex alone does not define the privacy boundary.
 
 ## 12. Progress and performance estimates
 
@@ -584,10 +585,41 @@ Mandatory principles:
 
 Reuse the source RPU already extracted during conversion where available. Extract and parse RPU from the output MKV. Do not trigger a second full video decode. Codex must verify exact commands/fields, whether RPU extraction scans the complete stream, practical runtime and the correct treatment of RPU/frame-count conventions using representative MEL samples. FEL validation research is deferred until FEL implementation.
 
+## 21B. Agreed output transaction and queue-operational decisions
+
+The following decisions supplement the requirements above and are binding product behavior. They do not settle low-level Windows API/filesystem questions, which remain technical research.
+
+### Output staging and publication
+
+- Ordinary conversion intermediates remain under the configured working root.
+- The publishable temporary MKV is written with a unique name in the source directory, on the same volume as the final `_P8.mkv` destination. This avoids cross-volume publication.
+- Persist the unique temporary path, intended final path and conversion-attempt identity in the checkpoint before publication.
+- Conversion Validation runs against the temporary MKV. A successful result is required before publication.
+- Publish by same-directory/same-volume atomic rename with no replacement of an existing destination. Never overwrite. If the destination appears before publication, retain the validated temporary MKV and report Output Collision.
+- The final rename and the Completed/checkpoint/history commit are separate operations. A film is not Completed until both have succeeded. Cleanup follows commit.
+- The exact Windows API, supported filesystem assumptions, flush/durability guarantees and crash consistency of output/checkpoint/queue/history writes must be researched and tested. If the required atomic no-replace semantics cannot be guaranteed, fail safely; do not silently fall back to cross-volume copy/delete. Include the same-volume temporary MKV and its coexistence with source/intermediate files in per-volume storage estimates and monitoring.
+
+### Recovery after publication interruption
+
+- Recovery must associate candidate files with the interrupted conversion using persisted attempt identity and exact recorded paths. A Profile 8 match alone is insufficient.
+- If only the temporary output exists, verify association and Recovery Validate it; if valid, publish without repeating encoding.
+- If only the final output exists, verify association and Recovery Validate it; if valid, complete the commit without repeating encoding.
+- If both exist, validate the final output first. If it passes, complete the commit and retain the temporary file until the commit is safely recorded; it may then be cleaned up. If the final output fails, preserve both and require investigation.
+- If ownership is uncertain, the files differ unexpectedly or validation fails for an unexplained reason, preserve evidence and require user intervention. Never guess, overwrite or silently delete.
+
+### Queue Activity, dependencies and pause/retry behavior
+
+- Profile 8 and requirements-skip decisions are stored in queue-level Activity under `%LOCALAPPDATA%\DolbyVisionConverter` and included in the Queue Report. They do not create per-film conversion logs, Conversion History or Performance History records.
+- If a dependency becomes unavailable mid-queue, safely finish or interrupt the active step according to its failure class, then continue analysing subsequent films. Process items whose implemented path remains available; mark items requiring the unavailable path `Skipped – Requirements` and continue. Profile 8 remains skippable without conversion dependencies.
+- Before FEL implementation, the Requirements view shows FEL as `Not implemented`, distinct from missing/incompatible dependencies; this state never blocks MEL.
+- Pause finishes the current step and its child processes, checkpoints, then pauses before the next step. Display `Pausing after current step`; a long-running step may take considerable time. Terminate remains available as the active-step stop mechanism.
+- Before retry, inspect checkpoint and artifacts. Reuse only demonstrably complete/valid outputs; quarantine incomplete/corrupt intermediates and restart only the affected stage. Allow two additional attempts for safely retryable transient failures. Do not automatically retry genuine Conversion Validation integrity failures. If Recovery Validation identifies a corrupt/incomplete intermediate, quarantine and restart that stage; if cause is uncertain, preserve evidence and ask the user.
+- Same-session second launch foregrounds the existing instance. A launch from another Windows user/session exits with a generic message and does not signal the first session or expose its data.
+
 ## 22. Implementation order and verification
 
 Implementation is staged to deliver a usable MEL application as soon as practical, with FEL deliberately deferred:
-1. Define domain-neutral engine contracts and common abstractions.
+1. Define domain-neutral engine contracts and common abstractions (contracts only; no real conversion modules).
 2. Build pipeline engine and infrastructure: process runner, logging, checkpoints, recovery, queue orchestration and persistence.
 3. Test engine/infrastructure using dummy steps and synthetic processes, including stdout/stderr, exit, cancellation, child coordination, checkpoint races and crash recovery.
 4. Implement the complete MEL conversion path against the unchanged PowerShell baseline.
@@ -625,4 +657,3 @@ These are research/implementation questions, not permission to make unsupported 
 ## 24. Explicit non-goals
 
 DVC is not intended to be: a media library/catalogue; a general-purpose workflow engine; a cloud service; a telemetry/analytics product; a background Windows service; an automatically installing/updating application; a tool that silently overwrites existing outputs; a tool that silently discards failed/interrupted recovery data; a tool that automatically starts conversions after launch/recovery; a media-track selection/preparation tool; or a general-purpose validator for arbitrary Profile 8 files.
-

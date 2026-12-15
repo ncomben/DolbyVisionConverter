@@ -1,4 +1,4 @@
-﻿# Dolby Vision Converter --- Existing PowerShell Conversion Pipeline
+# Dolby Vision Converter --- Existing PowerShell Conversion Pipeline
 
 ## 1. Authority and scope
 
@@ -280,19 +280,59 @@ Before final cleanup, Step 4 may remove `source.hevc` and Step 5 may remove the 
 
 ## 9. Target C# design (not current PowerShell behavior)
 
-The agreed C# application is a modular, domain-neutral pipeline engine with Windows Forms UI. Keep pipeline definition/configuration separate from module implementations. Modules should have stable IDs, versions, declared inputs/outputs, prerequisites, execution and validation/reuse policies, progress/log reporting, and safe cancellation. Shared services provide process execution, logging, checkpointing, file management, configuration, progress and cancellation coordination. The engine should continue while the UI is minimized or hidden, and should prevent system sleep while allowing displays to turn off.
+This section records the current agreed C# direction. It intentionally differs from some observed PowerShell behavior described above. The script remains unchanged and is the exact command/ordering reference for initial MEL parity only; FEL parity is assessed when FEL is implemented.
 
-The engine must support three distinct modes:
+### Release scope
 
-- **Normal:** run a new conversion with inexpensive prerequisites, successful process-exit checks, and basic output validation; avoid expensive validation by default.
-- **Recovery:** inspect checkpoints and surviving inputs/outputs, reuse only when completeness and trust are established, otherwise rerun affected work; never accept partial output.
-- **Full Validation:** explicitly validate existing outputs thoroughly without automatically repeating expensive encoding; record the validation level and results. Basic validation must never be recorded as Full.
+- Initial usable release: Profile 7 MEL conversion to Profile 8.
+- FEL is deferred until after the WinForms application and update mechanism are operational. Until then, FEL is `Skipped – Unsupported` / `Not implemented yet`, not a missing-dependency failure.
+- Profile 8 source inputs are `Already P8` and skipped. No encode, full extraction, RPU injection, remux, validation, modification, conversion work directory, per-film conversion log, Conversion History or Performance History entry. Queue-level Activity and Queue Report still record the outcome. Profile 8-only queues are valid.
+- Only targeted Recovery Validation of DVC's own interrupted conversion may validate a Profile 8 artifact, using the attempt's checkpoint/intermediate state. There is no general-purpose Full Validation or arbitrary-existing-MKV validator.
+- DVC is video-only and preserves every non-video stream and relevant container information present in the source. It does not select/filter/transform tracks.
 
-The MEL/FEL branches should be selected by source analysis. FEL processing is expected to evolve substantially: keep FEL-specific processing in replaceable/configurable modules so it can change without modifying the domain-neutral orchestration engine. Preserve intermediates until conversion and final validation succeed; run cleanup as an explicit auditable stage only after success. Keep PowerShell as the parity reference until representative MEL and FEL conversions demonstrate parity.
+### Engine and validation operations
 
-These are target requirements, not capabilities attributed to `convert-dv.ps1`.
+Use a domain-neutral sequential pipeline engine, statically compiled step modules and shared process/logging/checkpoint/file/configuration/progress services. Keep the UI independent of engine lifetime.
+
+The engine distinguishes:
+
+- **Normal Conversion:** execute new conversion stages, check process exits and basic step artifacts.
+- **Conversion Validation:** after muxing, compare source and output, validate output Profile 8/RPU, video properties/frame counts and preservation of all non-video streams. It runs before publication, avoids a second full video decode and returns Pass/Warning/Fail. Fail prevents publication.
+- **Recovery Validation:** targeted validation of DVC-owned artifacts from a checkpointed interrupted/uncertain conversion. It decides whether a stage or publishable output can safely be reused. It is not a user-facing validator for arbitrary Profile 8 files.
+
+The PowerShell `-v` scans are historical script behavior, not a separate C# Full Validation mode. Exact validation commands, frame-count conventions and tolerances remain technical research/testing tasks.
+
+### Output staging, publication and commit
+
+- Ordinary intermediates remain in the configured working directory.
+- Write the publishable temporary MKV with a unique name in the source directory, on the same volume as the final output.
+- Persist both temporary and final paths in the checkpoint before publication.
+- Run Conversion Validation against the temporary MKV.
+- Publish using same-directory/same-volume atomic no-overwrite rename. Never replace an existing destination. If a competing file appears, retain the validated temporary output and report `Output Collision`.
+- Completed is committed only after publication and durable Completed/checkpoint/history persistence. Cleanup occurs after commit; cleanup failure leaves Completed with a warning and retained leftovers.
+- Exact Windows API, filesystem requirements, durability/flush semantics and crash guarantees remain technical research. If required semantics cannot be guaranteed, fail safely; do not silently copy/delete across volumes.
+
+### Recovery transaction after interruption
+
+A checkpoint records the conversion-attempt identity and exact temporary/final paths before publication. Recovery does not associate a file with an attempt based on Profile 8 recognition alone.
+
+- Temporary only: verify ownership and run Recovery Validation; if valid, attempt no-overwrite publication without re-encoding.
+- Final only: verify association and Recovery Validate; if valid, complete commit without re-encoding.
+- Both: validate final first. If it passes, complete commit and retain temporary until commit is safely recorded; then cleanup may remove it. If final fails, preserve both and require investigation.
+- Uncertain ownership, unexpected differences or unexplained validation failure: preserve evidence and require user intervention. Never overwrite or silently delete.
+
+### Source identity and queue behavior
+
+Source identity is full absolute path, file size and last-write timestamp UTC. Recheck before source analysis, each major source-reading stage, Conversion Validation and publication/final acceptance. Any change requires a fresh conversion; no previous intermediates may be reused. This deliberately accepts that matching metadata is not cryptographic content identity; no full-file hashing is introduced.
+
+If a dependency becomes unavailable mid-queue, safely finish/interrupt the active step, continue analysing later items, process films whose implemented path remains available and mark items requiring the unavailable path `Skipped – Requirements`. Profile 8 items remain skippable without conversion tools. FEL is shown as `Not implemented` until implemented and does not block MEL.
+
+Queue-level Activity under Local AppData records skip/requirements decisions without creating per-film conversion logs or conversion/performance history. Same-session second launch foregrounds the existing instance; another Windows user/session exits with a generic message and receives no cross-session signal or data.
+
+Pause finishes the current step and child processes, checkpoints, then pauses before the next step. UI displays `Pausing after current step`. Terminate is the explicit interruption path and must reap children and persist recovery state. Before each retry, inspect checkpoint/output; reuse only complete valid outputs, quarantine incomplete/corrupt intermediates, and restart only the affected stage. Allow two additional attempts for safely retryable transient failures. Genuine Conversion Validation integrity failure is not automatically retried. If Recovery Validation positively identifies an incomplete/corrupt intermediate, quarantine it and restart the affected stage; if cause is uncertain, preserve evidence and ask the user.
 
 ## 10. Parity and verification work before replacing the reference
 
-Before claiming C# parity, compare representative MEL and FEL conversions with the PowerShell reference. Test recovery and checkpoint failure cases, partial outputs, process exit/cancellation handling, full validation of existing outputs without re-encoding, and unattended operation with displays off. Do not remove the PowerShell reference until parity is demonstrated.
+For the initial MEL release, compare representative MEL conversions against the unchanged PowerShell script for source analysis, command arguments/order, conversion content and resulting video/RPU behavior. Document intentional deviations separately: Profile 8 short-circuit, stronger validation, video-only stream-preservation requirements, safe temporary-output publication, no-overwrite behavior, and improved process/recovery handling. Do not make FEL parity a gate for the MEL release. Assess FEL parity only when FEL is implemented.
 
+The PowerShell sections above remain historical observations, including its Profile 8 processing path, direct final output writes and existing recovery cleanup behavior. Do not alter those observations to make them resemble the C# design.
