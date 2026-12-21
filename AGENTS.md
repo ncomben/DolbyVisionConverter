@@ -17,6 +17,63 @@ Read this file and the relevant project documents before making changes. The REA
 7. Keep machine-specific paths, credentials and secrets out of source control. Tool paths and hardware-dependent settings must be configurable/detected.
 8. HDR10+ support is not established by the current pipeline; do not imply support.
 
+## Engineering Collaboration and Decision Authority
+
+The project owner is an experienced software developer and software architect. The owner retains responsibility for architectural decisions, engineering standards, technical direction and approval of significant design trade-offs.
+
+Codex acts as an engineering and implementation partner, not the autonomous owner of the architecture.
+
+### Decision authority
+
+1. Follow explicitly agreed requirements, architectural decisions, coding standards and implementation approaches.
+2. Do not silently replace an agreed approach with a different pattern, framework, library or architectural design.
+3. The project owner has final approval over significant technical decisions.
+4. Codex may recommend alternatives, challenge assumptions and identify technical risks. Explain the reasoning and trade-offs rather than treating preferences as facts.
+5. Distinguish mandatory requirements, agreed decisions, recommendations and assumptions.
+
+### Before implementation
+
+For each task:
+
+- Understand the agreed objective, scope and acceptance criteria.
+- Inspect the relevant existing code and documentation.
+- Identify significant technical decisions that have not yet been made.
+- Raise consequential ambiguities or conflicts before implementing.
+- Where the implementation approach is not already agreed, propose a concise approach and explain meaningful alternatives.
+- Do not turn an implementation task into an opportunity for unrelated refactoring or architectural redesign.
+
+For small, routine changes, use sound judgement and proceed within established project conventions. Do not create unnecessary approval steps for inconsequential implementation details.
+
+### During implementation
+
+- Stay within the authorised task scope.
+- Respect established project boundaries and dependencies.
+- Do not introduce new packages, frameworks, design patterns or abstractions without a clear technical justification.
+- Do not silently change public contracts, persistence formats, lifecycle behaviour or documented requirements.
+- If implementation reveals a conflict with an agreed decision, stop and raise it rather than independently changing direction.
+- Keep changes small, reviewable and consistent with existing conventions.
+
+### Review and completion
+
+At the end of each task:
+
+- Summarise what was changed and why.
+- Identify significant implementation choices and any deviations from the agreed approach.
+- Report build and test results accurately.
+- Identify untested behaviour, assumptions and outstanding concerns.
+- Highlight any decisions that need the project owner's approval.
+- Update relevant documentation when an agreed decision or project convention changes.
+
+Significant architectural decisions should be recorded in the appropriate project documentation or a dedicated Architecture Decision Record (ADR), so they remain authoritative for subsequent tasks.
+
+### Working relationship
+
+The project owner may provide additional coding standards, preferred approaches, patterns or implementation constraints at any point. Treat these as project guidance and incorporate them into subsequent work.
+
+Where Codex believes an instruction could lead to a material technical problem, raise the concern and explain the alternatives. Do not silently disregard the instruction.
+
+The objective is to produce maintainable, well-engineered software through collaboration, with the project owner directing the technical approach and Codex assisting with analysis, implementation and verification.
+
 ## Architecture and release scope
 
 - C#/.NET 10 Windows Forms application; domain-neutral pipeline engine; statically compiled modules initially; sequential queue by default.
