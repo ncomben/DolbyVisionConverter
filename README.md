@@ -165,10 +165,11 @@ implemented, FEL sources are reported as unsupported/not ready.
 Application updates are not installed while unfinished queue work or
 recovery data exists. Unstarted queues use Queue Export/Import. Paused,
 interrupted or partially processed queues use a separate Outstanding
-Work Export containing pending, failed and partially processed films;
-those items are reprocessed from the beginning in the new version.
-Completed films are excluded and their history/report data is preserved.
-
+Work Export containing Pending/unprocessed, Failed, Interrupted and
+Unavailable items. Cancelled and completed items are excluded. Exported
+items are reprocessed from the beginning in the new version; no
+checkpoint, intermediate or prior attempt state is migrated. Completed
+films and their history/report data are preserved.
 
 No feature should be considered implemented or supported solely because
 it appears in this README. The detailed functional specification and
@@ -178,4 +179,3 @@ actual capabilities.
 ## Agreed operational behavior
 
 Queue History Pending records are kept in persistent Local AppData, separate from the configurable working root and disposable per-film folders. Failed/Unavailable items remain immutable history; correction/retry creates a new linked attempt. Outstanding Work Export includes Pending, Failed, Interrupted and Unavailable items, but excludes Cancelled and completed items. Terminate preserves an interrupted attempt for recovery. Cancel affects only the active film: it commits the cancellation report/diagnostics, cleans disposable intermediates and continues the queue; Cancelled work is not resumable. Outstanding Work Export does not retire local recovery data unless it has been verified and the user explicitly confirms retirement before updating. Profile 8 classification diagnostics are retained in queue-level Activity while Profile 8 remains a no-conversion skip.
-
