@@ -164,17 +164,17 @@ The MEL release is independently useful. FEL parity is not a gate for it.
 
 ### Outstanding Work Export transaction
 
-Export creation and verification do not mutate the source queue or recovery data. Verification checks readability/completeness and required queue/item metadata. After verification, obtain explicit user confirmation to retire the local unfinished batch. Only then may local unfinished queue/checkpoint/intermediate state be retired and the update gate opened. Completed records/history remain preserved. Declining confirmation or any export/persistence uncertainty blocks update and leaves recovery data intact.
+Export creation and verification do not mutate the source queue or recovery data. Verification checks readability/completeness and required queue/item metadata. The export includes Pending/unprocessed, Failed, Interrupted and Unavailable items; it excludes Cancelled and completed items. After verification, obtain explicit user confirmation to retire the local unfinished batch. Only then may local unfinished queue/checkpoint/intermediate state be retired and the update gate opened. Completed records/history remain preserved. Declining confirmation or any export/persistence uncertainty blocks update and leaves recovery data intact.
 
 ### Retry record model
 
-A Failed or Unavailable result is immutable history. Path correction and retry are explicit user actions that create a new attempt/queue item linked to the originating batch/item. Revalidate path, size, last-write UTC, dependencies and requirements. Reuse only artifacts associated with a trusted attempt and validated by recovery rules; otherwise restart from the beginning. Do not silently reset the old item.
+Retry is available for Failed and Unavailable items. The user may correct the source path before retry. A Failed or Unavailable result is immutable history. Path correction and retry are explicit user actions that create a new attempt/queue item linked to the originating batch/item. Revalidate path, size, last-write UTC, dependencies and requirements. Reuse only artifacts associated with a trusted attempt and validated by recovery rules; otherwise restart from the beginning. Do not silently reset the old item.
 
 ### Item and queue lifecycle
 
 - Pause: queue-level paused state; current step and children finish, checkpoint is persisted, then processing stops before the next step.
 - Terminate: active item becomes `Interrupted`; all child processes are reaped and recovery/checkpoint/diagnostics are preserved.
-- Cancel: item becomes `Cancelled`, is not resumable, and is distinct from an interrupted attempt.
+- Cancel: applies to the active film only. Mark it `Cancelled`; durably commit the cancellation report, diagnostics and historical status/reason; then clean disposable intermediates and continue with the next queue item. It is not resumable and is excluded from Outstanding Work Export.
 - Abnormal shutdown: detect on next launch, preserve state and offer review/resume; never auto-resume.
 - `Interrupted – Insufficient Storage` remains the specific storage interruption outcome.
 

@@ -203,13 +203,13 @@ All settings are global; no per-film overrides.
 
 ### 7.2 Film working directories
 
-Each film has an isolated subdirectory beneath the configured working root containing conversion intermediates and temporary processing artefacts. Authoritative queue/checkpoint/recovery metadata remains in Local AppData. Per-film transient conversion logs and temporary diagnostics may be held with that film's working data; failure/interruption data is retained. Queue History that cannot be written to its configured archive is held in a dedicated `Queue History Pending` folder inside the working directory.
+Each film has an isolated subdirectory beneath the configured working root containing conversion intermediates and temporary processing artefacts. Authoritative queue/checkpoint/recovery metadata and `Queue History Pending` remain in persistent Local AppData, independent of the configured working root. Per-film transient conversion logs and temporary diagnostics may be held with that film's working data. Failed and interrupted work retains the recovery artifacts needed for its defined recovery path; cancelled work follows the separate cancellation-retention rule in §7.3.
 
 ### 7.3 Cleanup
 
 After Conversion Validation passes, the output is safely published and the completion record is durably committed, delete the film's disposable working directory, including intermediates and transient per-film logs. Never delete source or final output. If cleanup fails, the film remains **Completed** with a separate cleanup warning; retain leftover files for later cleanup and continue the queue.
 
-Failed, cancelled or interrupted work retains necessary intermediates and diagnostics. Profile 8 creates no conversion working directory.
+Failed and interrupted work retains the intermediates and diagnostics required for investigation or recovery. Cancelled work is not resumable: retain its final cancellation report, item/queue diagnostics and historical status/reason. Once those records are durably committed, its intermediate media files and temporary working data may be deleted. Profile 8 creates no conversion working directory.
 
 ### 7.4 Changing working root
 
@@ -218,7 +218,7 @@ Failed, cancelled or interrupted work retains necessary intermediates and diagno
 - Use staged cross-volume migration: copy required data to a destination staging area; verify copied files and checkpoint integrity; only then commit queue path changes. Retain original data until the destination is confirmed authoritative and usable.
 - Revalidate destination immediately before migration. If any stage fails, original arrangement remains authoritative. If a crash occurs, a migration journal/commit marker must allow safe completion or rollback without guessing.
 - Cross-volume rollback limitations must be handled explicitly; never delete the original copy before verified commit. Report incomplete rollback/cleanup clearly.
-- Queue History Pending is part of the working directory and migrates with it.
+- `Queue History Pending` is persistent Local AppData and is not moved when the conversion working root changes. Working-root migration must not move, delete or invalidate pending Queue History.
 
 ## 8. Storage capacity
 
@@ -245,7 +245,7 @@ Failed, cancelled or interrupted work retains necessary intermediates and diagno
 - If the source/output or conversion working volume breaches its safety threshold, do not start another step; safely stop the active writer with bounded grace then force termination if necessary; reap all children; save checkpoint/diagnostics; mark **Interrupted – Insufficient Storage**; preserve intermediates; pause the remaining queue.
 - Do not automatically skip remaining films. Require sufficient space and explicit user Resume; revalidate interrupted work and reuse only trustworthy artifacts.
 - If a required source/output or working drive disconnects, safely stop affected processes, preserve valid checkpoints/work and pause. Monitor for availability but never resume automatically.
-- Queue History archive storage failure is non-fatal to conversion. Save pending reports/Activity under `Queue History Pending` in the working directory and retry archive persistence. If both archive and fallback storage are unavailable/full, warn prominently and retain what can be safely retained; do not silently discard history or jeopardise conversion.
+- Queue History archive storage failure is non-fatal to conversion. Save pending reports/Activity under `Queue History Pending` in persistent Local AppData, outside the working directory, and retry archive persistence. If both archive and fallback storage are unavailable/full, warn prominently and retain what can be safely retained; do not silently discard history or jeopardise conversion.
 
 ## 9. Queue management
 
@@ -448,7 +448,7 @@ Queue History stores complete batch reports and per-film Activity history, inclu
 
 Retention modes: retain all, or retain the last X complete batches; default last 3. Retention applies to whole batches. Active, paused, interrupted or otherwise unfinished batches and pending-to-archive history are never removed by retention cleanup.
 
-Queue History has a separate configurable local or network/NAS archive location. Archive unavailability is non-fatal to conversion. Save unsaved reports and Activity in persistent `Queue History Pending` under Local AppData, outside disposable per-film working directories; retry archive persistence when available and retain the local copy until destination save is verified. If both locations are unavailable/full, warn prominently, preserve what is possible and never silently discard history. The pending folder is included in working-directory migration.
+Queue History has a separate configurable local or network/NAS archive location. Archive unavailability is non-fatal to conversion. Save unsaved reports and Activity in persistent `Queue History Pending` under Local AppData, outside disposable per-film working directories; retry archive persistence when available and retain the local copy until destination save is verified. If both locations are unavailable/full, warn prominently, preserve what is possible and never silently discard history. `Queue History Pending` is independent of the working directory and is excluded from working-directory migration.
 
 ### 14.2 Export
 
@@ -477,11 +477,11 @@ When every item reaches a terminal outcome, finalise the batch, persist the Queu
 - No forced or silent installation. Installer download is user initiated; downloading does not close DVC. The user closes DVC and runs the installer.
 - Never install/apply an update while a queue is running, paused or interrupted, or while unfinished recovery data exists.
 - For an unstarted queue, use the normal unstarted Queue Export/Import facility before updating.
-- For a paused/interrupted/partially processed queue, offer an **Outstanding Work Export** containing all pending/unprocessed items, failed items and the partially processed active item. Preserve source paths, original order and relevant queue settings. On import into the new version, every exported item is treated as fresh work and reprocessed from the beginning; no checkpoint, intermediate, partial output or prior attempt state is migrated.
+- For an unfinished queue, offer an **Outstanding Work Export** containing Pending/unprocessed, Failed, Interrupted and Unavailable items, preserving source paths, original order and relevant queue settings. Exclude Cancelled items and completed items. On import into the new version, every exported item is treated as fresh work and reprocessed from the beginning; no checkpoint, intermediate, partial output or prior attempt state is migrated.
 - Exclude completed films from Outstanding Work Export. Before permitting update, persist completed-film Conversion History, Performance History, Queue Report and Queue History as usual. Completed records remain in the existing data and are preserved by the update.
-- The user may decline the update export and continue troubleshooting/retrying with the current version. Alternatively, create and verify the Outstanding Work Export, explicitly confirm retirement of local unfinished queue/recovery data, then update and reprocess outstanding/failed films with the new version.
+- The user may decline the update export and continue troubleshooting/retrying with the current version. Alternatively, create and verify the Outstanding Work Export, explicitly confirm retirement of local unfinished queue/recovery data, then update and reprocess exported items with the new version.
 - Do not alter/delete the original queue or recovery data until the export is successfully created and verified and completed-film records are safely persisted. If export or persistence fails, block update and preserve original data.
-- The update may proceed only after the user has resolved the unfinished queue through the defined export path (or explicitly discarded the unfinished batch after clear confirmation). Never silently discard recovery data.
+- The update may proceed only after the user has resolved the unfinished queue through the defined export path (or explicitly discarded the unfinished batch after clear confirmation). Never silently discard recovery data. Export categories are exactly Pending/unprocessed, Failed, Interrupted and Unavailable; Cancelled and completed items are excluded.
 - In-place upgrade preserves Local AppData settings, completed history, Queue History, diagnostics and pending data. Recheck dependencies on next launch.
 - Update metadata/manifest authenticity, installer signature and download integrity must be researched and verified. Service timeout, proxy and offline behaviour must be non-blocking.
 - Define application/data/checkpoint version compatibility; never silently reuse incompatible work. Do not promise cross-version checkpoint migration.
@@ -528,7 +528,7 @@ Application binaries are in the installation directory. All authoritative writab
     └── PerformanceHistory.json
 ```
 
-The user-selected conversion working directory contains film-specific intermediate/temp files and `Queue History Pending`. Final `_P8.mkv` files remain alongside source MKVs. Queue History's configured archive can be local or network/NAS. Checkpoints/recovery metadata remain in Local AppData; intermediates they reference remain in the working directory and must be verified together during recovery.
+The user-selected conversion working directory contains film-specific intermediate/temp files only. `Queue History Pending` and checkpoints/recovery metadata remain in persistent Local AppData, independent of the working root. Final `_P8.mkv` files remain alongside source MKVs. Queue History's configured archive can be local or network/NAS; pending records remain local until archive writes are verified. Intermediates referenced by checkpoints remain in the working directory and must be verified together during recovery.
 
 ## 19. Configuration backup/export and import
 
@@ -680,6 +680,8 @@ The following policies are agreed and refine the earlier queue, update and lifec
 
 ### Retry/correction of terminal items
 
+- The retry action is available for Failed and Unavailable items. It creates a new attempt linked to the original item and batch; it does not reset or overwrite the original record. The user may correct the source path before starting the new attempt.
+
 - `Unavailable` and `Failed` items remain visible in their original batch/report as terminal historical outcomes. Their source path may be corrected and they may be explicitly retried.
 - A retry creates a new attempt in a new/current queue context; it must not rewrite the prior terminal outcome or erase its diagnostics. The new attempt references the originating item/batch for traceability.
 - Before retry, recheck source availability, the defined source identity (absolute path, size and last-write UTC), dependencies and requirements. Reuse recovery artifacts only when they are demonstrably associated with the same trusted attempt and pass the applicable recovery checks. Otherwise start the retry from the beginning.
@@ -690,7 +692,7 @@ The following policies are agreed and refine the earlier queue, update and lifec
 - `Interrupted` is the general item outcome for an active conversion deliberately stopped by the user through Terminate, or stopped because the application must preserve an unfinished active attempt. Its checkpoint, intermediates and diagnostics remain available for recovery.
 - `Interrupted – Insufficient Storage` remains a more specific environmental interruption outcome where the queue is safely stopped for storage intervention.
 - Pause is not an item outcome: the active step finishes, the checkpoint is saved, and the queue remains paused before the next step.
-- User cancellation of an item is distinct from Terminate. A cancelled item is `Cancelled` and is not offered as resumable work; do not represent a cancellation as an interrupted attempt. Preserve diagnostics needed for the report, but do not promise resumable recovery for a cancelled item.
+- User cancellation applies to the active film only, not the entire queue. The active item becomes `Cancelled`; the queue then proceeds to the next item. A cancelled item is not offered as resumable work and must not be represented as an interrupted attempt. Retain its final cancellation report, item/queue diagnostics and historical status/reason. Once those records are durably committed, intermediate media files and temporary working data may be deleted.
 - Unexpected process/application failure is detected on next launch and reported as an abnormal interruption; preserve recovery state and offer explicit review/resume rather than auto-resuming.
 
 ### Profile 8 source-analysis diagnostics

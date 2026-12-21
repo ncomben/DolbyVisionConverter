@@ -128,7 +128,7 @@ Implement and test these behaviors as part of queue/persistence, recovery, repor
 
 1. Store pending Queue History in persistent Local AppData outside disposable film work directories; test that film cleanup and working-root migration cannot delete the only unarchived copy.
 2. Make Outstanding Work Export a verified, non-destructive operation. Require explicit confirmation before retiring local unfinished queue/recovery data; keep update blocked until that retirement is complete. Preserve completed history.
-3. Keep Failed/Unavailable historical outcomes immutable. Implement explicit path correction/retry as a new traceable attempt; recheck source identity and requirements, and reuse only trusted recovery artifacts.
-4. Model Pause, Terminate/Interrupted, Cancelled and abnormal shutdown distinctly. Test that Terminate preserves recoverable state, Cancelled is not resumable, and pause occurs only between completed steps.
+3. Keep Failed/Unavailable historical outcomes immutable. Implement explicit path correction/retry as a new traceable attempt; recheck source identity and requirements, and reuse only trusted recovery artifacts. Outstanding Work Export includes Pending/unprocessed, Failed, Interrupted and Unavailable; excludes Cancelled and completed items.
+4. Model Pause, Terminate/Interrupted, Cancel and abnormal shutdown distinctly. Cancel applies to the active film only; durably commit its cancellation report/diagnostics, clean disposable intermediates, then continue the queue. Cancelled items are not resumable or exported. Test that Terminate preserves recovery, Cancel does not, and pause occurs only between completed steps.
 5. Persist Profile 8 source-analysis diagnostics in queue-level Activity, including command outcome and malformed/unrecognised output, without creating a per-film conversion log or work directory.
 

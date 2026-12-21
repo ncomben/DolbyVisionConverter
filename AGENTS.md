@@ -80,8 +80,8 @@ Read the docs and inspect the repository before editing. Reconcile the pipeline 
 
 - Store Queue History Pending in persistent Local AppData, outside disposable per-film working directories. Film cleanup must never delete the only unarchived batch history copy.
 - Outstanding Work Export is non-destructive until successfully verified and the user explicitly confirms retirement of local unfinished queue/recovery data. Block update while unfinished recovery state remains; preserve completed history.
-- Failed and Unavailable records remain historical. Explicit correction/retry creates a new traceable attempt, rechecks source identity/requirements, and reuses only trusted recovery data.
-- Distinguish Pause, Terminate/Interrupted, Cancelled and abnormal shutdown. Terminate preserves resumable recovery; Cancelled is not resumable; pause occurs between completed steps.
+- Failed and Unavailable records remain historical. Explicit correction/retry creates a new traceable attempt, rechecks source identity/requirements, and reuses only trusted recovery data. Outstanding Work Export includes Pending, Failed, Interrupted and Unavailable; excludes Cancelled and completed items.
+- Distinguish Pause, Terminate/Interrupted, Cancel and abnormal shutdown. Terminate preserves resumable recovery; Cancel applies only to the active film, commits its report/diagnostics, cleans disposable intermediates and continues the queue; Cancelled is not resumable or exported. Pause occurs between completed steps.
 - Record Profile 8 dovi_tool source-analysis outcomes and unrecognised output in persistent queue-level Activity, not per-film conversion logs or working directories.
 - Do not alter the open technical research questions listed in the Functional Requirements without evidence and explicit agreement.
 

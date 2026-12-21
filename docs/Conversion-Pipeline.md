@@ -347,3 +347,11 @@ These are application lifecycle requirements, not changes to the observed PowerS
 - Terminate produces a recoverable `Interrupted` active item; Pause is a queue state; Cancelled is not resumable. Storage interruption may retain the more specific `Interrupted – Insufficient Storage` outcome.
 - Outstanding Work Export remains non-destructive until verified and explicitly confirmed by the user. Local unfinished recovery data is retired only after confirmation; update remains blocked until no unfinished recovery state remains.
 
+
+
+## Agreed C# target workflow decisions (2026-12-15)
+
+- Outstanding Work Export includes Pending/unprocessed, Failed, Interrupted and Unavailable items. It excludes Cancelled and completed items. Export is verified and non-destructive until explicit user confirmation to retire local unfinished state.
+- Retry of Failed/Unavailable items is explicit, allows source-path correction, and creates a new attempt linked to the immutable original result. Recheck source identity and reuse only trusted Recovery-Validated artifacts; otherwise start fresh.
+- Cancel applies to the active film only. Commit its cancellation report, diagnostics and historical status/reason durably; then remove disposable intermediates and continue the queue. Cancelled work is not resumable or exported.
+- `Queue History Pending` remains in persistent Local AppData and is never included in working-root migration or per-film cleanup.
