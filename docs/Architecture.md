@@ -42,25 +42,21 @@ Process runner, structured logging/activity, checkpoint and queue persistence, f
 ## 4. Suggested solution structure
 
 ```text
-DolbyVisionConverter/
-├── src/
-│   ├── DolbyVisionConverter.App/
-│   ├── DolbyVisionConverter.Engine/
-│   ├── DolbyVisionConverter.Modules/
-│   └── DolbyVisionConverter.Infrastructure/
-├── tests/
-│   ├── DolbyVisionConverter.Engine.Tests/
-│   └── DolbyVisionConverter.Modules.Tests/
-├── docs/
-│   ├── Architecture.md
-│   ├── Conversion-Pipeline.md
-│   ├── CSharp-Implementation-Plan.md
-│   └── CSharp-Pipeline-Technical-Design.md
-├── AGENTS.md
-└── README.md
+Dvc.sln
+src/
+  Dvc.App/                 Windows Forms host and presentation
+  Dvc.Engine/              Platform-independent domain/orchestration
+  Dvc.Infrastructure/      External dependency implementations
+tests/
+  Dvc.Engine.Tests/        Engine tests without launching the UI
+  Dvc.Infrastructure.Tests/Infrastructure tests
+  Dvc.TestProcesses/       Synthetic child-process executable
 ```
 
-Keep boundaries clear, but begin with the smallest practical solution. Do not create empty projects merely to match this diagram.
+The initial scaffold contains no conversion-module project; add one only
+when real modules are introduced. `Dvc.Engine` has no project references.
+Infrastructure references Engine, App composes Engine and Infrastructure,
+and tests reference only the production project they exercise.
 
 ## 5. Step contract and validation terminology
 
