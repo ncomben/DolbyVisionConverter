@@ -1,6 +1,6 @@
 # DVC C# Pipeline Technical Design
 
-**Status:** Proposed technical design aligned to the 13 December 2026 Functional Requirements and subsequent approved decisions. This is a new consolidated design draft, not a claim that an earlier repository copy was directly edited. Low-level Windows/filesystem details marked open require research and testing before implementation.
+**Status:** Proposed technical design aligned to the current Functional Requirements and subsequent approved decisions. Low-level Windows/filesystem and update-trust details marked open require research and testing before implementation.
 
 ## 1. Scope and governing decisions
 
@@ -44,14 +44,29 @@ Pipeline configuration is versioned, constrained and typed. Do not execute arbit
 
 ## 4. Source analysis and path selection
 
-Source analysis follows the initial PowerShell sample behavior:
+Source analysis first inspects the source video-track inventory. If more
+than one video track exists, do not select by order, flags, names or
+metadata and do not attempt conversion. Mark the item `Unavailable` with
+stable reason code `MultipleVideoTracksUnsupported`, explain the
+condition to the user, record a generic unsupported-input event and
+continue the queue. Do not create a per-film conversion working
+directory or start conversion processes. This applies even if one track
+appears to be primary or Dolby Vision-bearing. Record the inventory and
+available codec, resolution, frame rate, bit depth/pixel format and Dolby
+Vision information, plus inventory-tool/version and detection details.
+
+For a single-video-track source, use the initial PowerShell sample
+behavior:
 
 1. `dovi_tool extract-rpu -i <source.mkv> -o <scratch>\RPU_sample.bin -l 1439` (inclusive limit, up to 1,440 frames).
 2. `dovi_tool info -i <scratch>\RPU_sample.bin -s`.
 3. Match existing expected profile text for P7 FEL, P7 MEL or P8.
 4. Fail closed on non-zero exit, missing/malformed/unrecognised output.
 
-Source analysis is classification only. Full RPU and HEVC extraction begin only after positive MEL/FEL classification. P8 ends after analysis. The exact supported dovi_tool version-report command must be verified.
+Source analysis is classification only. Full RPU and HEVC extraction
+begin only after positive MEL/FEL classification. P8 ends after analysis.
+The exact supported dovi_tool and inventory-tool version-report
+mechanisms must be verified.
 
 ## 5. Validation contracts
 
@@ -120,7 +135,44 @@ Never overwrite or silently delete. If final and temporary differ unexpectedly o
 
 ## 9. Queue Activity, dependencies and retry behavior
 
-Queue-level Activity is stored with queue data under `%LOCALAPPDATA%\DolbyVisionConverter` and appears in Queue Report. P8 and requirements-skip events do not create per-film conversion logs, Conversion History or Performance History.
+Queue-level Activity is stored with queue data under `%LOCALAPPDATA%\DolbyVisionConverter` and appears in Queue Report. P8, unsupported-input and requirements-skip events do not create per-film conversion logs, Conversion History or Performance History.
+
+Unsupported-input recording is generic. An event includes a stable reason
+code, timestamp, DVC version/build, detection outcome, relevant technical
+properties/evidence and tool/version information. Persist events locally
+and include them in applicable queue Activity and Queue Reports. Do not
+automatically transmit them. For multiple-video-track input, include the
+available track inventory and technical properties.
+
+The `UnsupportedInputEvent` record contains `ReasonCode`, `OccurredAtUtc`,
+`DvcVersion`, `BuildId`, `DetectionOutcome`, `TechnicalProperties`,
+`DiagnosticEvidence` and `Tools` (tool name/version and relevant
+detection details). It is a reusable event shape; multiple-video-track
+handling supplies `MultipleVideoTracksUnsupported` and the inventory data
+without a separate logging pipeline.
+
+`Export Diagnostic Report` is user-invoked and local. It may include DVC
+version/build, Windows/runtime information, relevant dependency
+names/versions, diagnostic timestamps/reason codes/messages/process
+outcomes and relevant source stream/video-track inventory. Show report
+contents/categories for review and confirmation before writing. Exclude
+source filenames/full paths, film titles and Windows usernames by
+default, including values embedded in messages, command details or tool
+output; also exclude unrelated media-library information. Never include
+source media, credentials, access tokens or secrets. DVC does not send
+email, launch an email client, upload or automatically transmit reports.
+The exporter must remove/redact identifying filenames, paths, titles and
+usernames from included message, command and process-output fields before
+the review/confirmation step.
+
+The application layer exposes separate user commands for release lookup
+and installer download. Only **Check for Updates** invokes the lookup;
+only **Download Installer** starts the download. The update service may
+retrieve project/release information, release notes, a version/download
+manifest and installer package after those actions. It has no startup or
+polling path. Verify the installer's expected publisher signature before
+installation; checksum and manifest trust details remain subject to the
+open research listed below.
 
 If a dependency becomes unavailable during a queue, safely finish or interrupt active work according to classification, continue analysing later items, process those whose implemented paths remain available, and mark items requiring the unavailable path `Skipped – Requirements`. P8 remains processable without conversion dependencies. Do not silently switch encoder. Recheck before user-initiated retry/resume.
 
@@ -155,6 +207,28 @@ The MEL release is independently useful. FEL parity is not a gate for it.
 - Exact Recovery Validation evidence required when source is missing/unavailable.
 - Exact validation tool commands, frame-count conventions, tolerances and retry classifications.
 - How to treat unsupported filesystem destinations where atomic publication is unavailable.
+- Verify video-track inventory tooling and recorded properties on representative MKVs, including multiple Dolby Vision-bearing tracks. The initial-release behavior is fixed: any source with more than one video track is `Unavailable` with `MultipleVideoTracksUnsupported`; do not select or convert a track.
+- Verify expected installer publisher-signature handling and establish manifest trust, signing identity, key management and hosting requirements. A checksum alone does not establish authenticity.
+
+## 12A. Offline-first update and About information
+
+DVC has no telemetry, usage analytics, automatic diagnostic upload,
+startup update check, background polling, account or registration
+requirement. It remains usable offline. Only an explicit user action in
+App Information starts **Check for Updates**. Release information and
+installer download are separate actions; download begins only after the
+user explicitly selects **Download Installer**. Website/update-service
+failure cannot prevent local startup or use of queue, conversion,
+reporting or history features.
+
+Before installation, verify the installer's expected publisher
+signature. A checksum alone is insufficient evidence of authenticity.
+Manifest authenticity/trust, signing identity, key management and
+hosting details are open research/design matters; do not claim guarantees
+until verified. App Information explains DVC's independent operation and
+manual diagnostic-report sharing and displays
+`[AUTHOR_SUPPORT_EMAIL — to be supplied]` and
+`[PROJECT_WEBSITE_URL — to be supplied]` until supplied by the author.
 
 ## 13. Agreed lifecycle and persistence refinements
 

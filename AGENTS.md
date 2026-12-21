@@ -24,6 +24,8 @@ Read this file and the relevant project documents before making changes. The REA
 - MEL is the first supported conversion path. FEL remains `Not implemented` / `Skipped – Unsupported` until its later phase and must not appear as a missing dependency or block MEL.
 - Profile 8 sources are `Already P8` and skipped without conversion, validation or per-film conversion/performance records. Queue Activity and Queue Report still record the skip. Only Recovery Validation for DVC's own interrupted conversion may inspect a P8 artifact.
 - DVC is video-only and preserves all non-video streams and relevant container information present in the source. It does not select/filter/transform tracks.
+- The initial release supports exactly one video track. More than one video track is unsupported regardless of apparent primary/Dolby Vision track: do not select or convert; mark `Unavailable` with `MultipleVideoTracksUnsupported`, record the generic structured unsupported-input event and continue. Do not create a per-film conversion work directory or start conversion processes for that item.
+- Unsupported-input events are local and generic, with stable reason code, timestamp, DVC version/build, detection outcome, technical properties/evidence and relevant tool/version details. Include them in queue Activity and Queue Reports; do not transmit them automatically.
 
 ## Validation terminology
 
@@ -48,10 +50,12 @@ There is no general-purpose Full Validation mode or arbitrary-existing-MKV valid
 
 - Queue creation/addition remains available regardless of readiness; P8-only queues are valid.
 - Queue-level Activity is persisted under `%LOCALAPPDATA%\DolbyVisionConverter`; P8/requirements skip decisions appear there and in Queue Report, but do not create per-film conversion logs or Conversion/Performance History.
+- **Export Diagnostic Report** is a user-invoked local export. Show its contents/categories for review and confirmation. Exclude identifying source filenames/paths, film titles and Windows usernames by default, including values embedded in diagnostic text/tool output; never include media or secrets. Never send email, open an email client, upload or automatically transmit diagnostic reports.
 - If a dependency becomes unavailable mid-queue, safely finish/interrupt active work, continue analysing later items, process items whose implemented path is available and mark affected items `Skipped – Requirements`. P8 remains skippable without conversion tools. Do not silently switch encoders.
 - Pause finishes the current step and child processes, saves checkpoint and pauses before the next step. UI says `Pausing after current step`. Terminate is the explicit active-step stop.
 - Before retry, inspect checkpoint and artifacts; reuse only complete valid outputs, quarantine incomplete/corrupt intermediates and restart only the affected stage. Allow two additional attempts for safely retryable transient failures. Genuine Conversion Validation integrity failures are not automatically retried. Recovery Validation may auto-restart only when it positively identifies an incomplete/corrupt intermediate; otherwise preserve evidence and ask the user.
 - Same-session second launch foregrounds the existing instance. A launch from another Windows user/session exits with a generic message and performs no cross-session signalling or data exposure. A global mutex alone does not define the required ACL/privacy boundary.
+- Keep DVC offline-first: no telemetry, usage analytics, account requirement, startup update check, background update polling or automatic diagnostic upload. Only explicit **Check for Updates** initiates release lookup; **Download Installer** is a separate explicit action. Update-service failure cannot block local functionality. Verify the expected publisher signature before installation; a checksum alone is insufficient. Manifest trust/signing details remain research.
 
 ## Shared infrastructure
 
@@ -74,7 +78,7 @@ Follow the staged order in the Functional Requirements and C# Implementation Pla
 
 ## Workflow and open technical questions
 
-Read the docs and inspect the repository before editing. Reconcile the pipeline doc against the current script. Report conflicts and open questions; do not silently settle product policy. Research exact validation commands/frame-count/tolerances, Windows atomic publication and persistence semantics, source read race limits under accepted metadata identity, tool versions, retry classification, per-volume storage, installer/update integrity and schema compatibility. Test only the authorized scope and report what actually ran and what remains untested.
+Read the docs and inspect the repository before editing. Reconcile the pipeline doc against the current script. Report conflicts and open questions; do not silently settle product policy. Research exact validation commands/frame-count/tolerances, Windows atomic publication and persistence semantics, source read race limits under accepted metadata identity, video-track inventory properties (including multiple Dolby Vision-bearing tracks), tool versions, retry classification, per-volume storage, installer/update integrity and schema compatibility. Test only the authorized scope and report what actually ran and what remains untested.
 
 ## Agreed workflow rules (authoritative details in Functional Requirements)
 

@@ -81,12 +81,37 @@ Initially reproduce the existing PowerShell behaviour:
 5.  Failed command, missing/malformed/unrecognised output must fail
     closed; never guess.
 
-Also: - Preserve regex behaviour initially. - Record dovi_tool
-version. - Test recognised formats, malformed/unexpected output and
-command failures. - Full RPU and HEVC extraction only after positive
-Profile 7 MEL/FEL identification. - Verify the supported dovi_tool
-build's version-report mechanism during implementation. - Source
-analysis does not prove the entire source is valid.
+The analyzer must also:
+
+- Preserve the existing regex-based profile parsing approach initially.
+- Record the dovi_tool version and test recognised formats, malformed/unexpected output and command failures.
+- Begin full RPU and HEVC extraction only after positive Profile 7 MEL/FEL identification.
+- Verify the supported dovi_tool build's version-report mechanism during implementation.
+- Treat source analysis as classification only; it does not prove the entire source is valid.
+
+Before Dolby Vision sample extraction, inspect the container's video
+track inventory. The initial release supports source MKVs with exactly
+one video track. If more than one video track is present, do not select
+one by order, flags, name or metadata and do not attempt conversion.
+Mark the item **Unavailable** with reason code
+`MultipleVideoTracksUnsupported`, show a clear explanation, record a
+structured unsupported-input event, and continue with the next queue
+item. Do not create a per-film conversion working directory or start
+conversion processes for this item. This applies even if one track
+appears to be the obvious primary or Dolby Vision track. The item remains
+eligible for Outstanding Work Export and may be retried as a new linked
+attempt by a future version.
+
+The unsupported-input event is a reusable local record, not a
+multiple-track-specific logging path. It includes a stable reason code,
+timestamp, DVC version/build, detection outcome, relevant technical
+properties and diagnostic evidence, and relevant tool/version
+information. For `MultipleVideoTracksUnsupported`, record the detected
+video-track inventory and available codec, resolution, frame rate, bit
+depth/pixel format and Dolby Vision information, plus inventory
+tool/version and detection details. Store it in persistent application
+data and include it in queue-level Activity and the Queue Report. Do not
+transmit it automatically.
 
 ## 4. Application readiness and dependencies
 
@@ -98,7 +123,7 @@ analysis does not prove the entire source is valid.
 - A queue containing only Profile 8 items can complete even if no conversion path is ready.
 - Provide **Re-check Requirements** to rerun all checks.
 - Cache successful readiness for the current application session; do not repeat checks before every film.
-- A new app launch checks again. After an application update, check again on next launch.
+- A new app launch checks local dependency readiness again. After an application update, recheck local dependencies on next launch; this does not perform an update-service request.
 - External tool changes while DVC is closed are detected at next startup.
 - Update-service unavailability must not block startup or local dependency checks.
 - If a dependency becomes unavailable during a queue, safely finish or interrupt the active step according to its failure classification. Continue analysing subsequent queue items. Process films whose implemented conversion path remains available; when an item requires the unavailable path, mark it **Skipped – Requirements**, record the missing dependency in queue Activity, and continue. Profile 8 items remain processable as Already P8 without conversion dependencies. Do not silently switch encoder or processing method. Recheck requirements before a later user-initiated retry/resume.
@@ -111,11 +136,13 @@ A separate **App Information** view shows:
 - DVC application version and update status.
 - Registered third-party tool versions and compatibility status.
 - Distinct states for compatible, newer/untested, incompatible, missing and unable to determine version.
-- A manual **Check Again** action for application updates.
-- If update information cannot be retrieved, show a distinctive broken-network icon on the App Information navigation button and an explanatory warning beside the application version. Explain the known cause where available; do not conflate network/update-service failure with dependency failure.
-- The update check starts asynchronously during startup. Display the main UI without waiting; update the notification/status after the UI is visible and the check completes. Network failure must not leave a permanent checking state.
-- When an update is available, show a compact, collapsed one-line update notification at the bottom of the main window. Expanding it shows installed/latest version, release date, release notes and **Download Installer**. Download does not close the app; the user closes DVC and runs the installer. Repeat the collapsed notification on later launches until updated; remove it once updated.
-- App Information is read-only apart from update recheck and relevant requirements recheck actions. DVC does not install or update third-party tools.
+- A user-invoked **Check for Updates** action. No update check or update metadata retrieval occurs automatically at startup or in the background.
+- A clear statement that DVC operates independently and does not automatically transmit telemetry, usage information or diagnostic reports. Users may export a diagnostic report and email it manually to the author.
+- Support email: `[AUTHOR_SUPPORT_EMAIL — to be supplied]`.
+- Project website: `[PROJECT_WEBSITE_URL — to be supplied]`.
+- If an explicitly requested update check cannot retrieve release information, show an explanatory status in App Information. Update-service failure must not affect local startup, requirements checks, queue management, conversion, reporting or access to local history.
+- Release information and installer download are separate actions. After the user selects **Check for Updates**, show available version/release information and notes. Download begins only after the user explicitly selects **Download Installer**. Do not automatically launch an email client or installer.
+- App Information is read-only apart from explicit update checking, installer download and relevant local requirements recheck actions. DVC does not install or update third-party tools.
 
 ### 4.3 MEL/FEL readiness rules
 
@@ -431,6 +458,7 @@ Results contains Last Queue Report, Conversion History and Performance History. 
 - Full name: Dolby Vision Converter.
 - Short name: DVC for compact areas.
 - Icon concept: stylised optical disc with DVC lettering; simplified for tray.
+- App Information displays the independent-operation and no-automatic-transmission statements, diagnostic-report export explanation, support email placeholder and project website placeholder specified in §4.2.
 
 ## 14. Results, reports and history
 
@@ -472,9 +500,12 @@ When every item reaches a terminal outcome, finalise the batch, persist the Queu
 
 ## 15. Updates
 
-- Start the application update check asynchronously during startup. Display the main UI without waiting; update the main-window notification/App Information status when the check completes. A failed/slow check must not block startup, readiness or conversion, and must not leave a permanent checking indicator.
-- App Information shows DVC version, update status, registered tool versions and compatibility. If update metadata cannot be retrieved, show a broken-network indicator on the App Information navigation button and a warning beside the DVC version explaining the known cause. Provide Check Again. Network and dependency failures have separate indicators.
-- No forced or silent installation. Installer download is user initiated; downloading does not close DVC. The user closes DVC and runs the installer.
+- DVC performs no startup update check, background update polling, automatic update metadata retrieval, telemetry, usage analytics or diagnostic upload. It requires no account or registration and remains fully usable offline.
+- Update checking occurs only when the user explicitly selects **Check for Updates** in App Information. Checking release information and downloading the installer are separate actions. No installer download begins until the user explicitly selects **Download Installer**.
+- The project website/hosting may provide project and release information, release notes, a current-version/download manifest and installer packages. No user account is required. Hosting does not authorize telemetry or diagnostic transmission.
+- Update-service or website failure never blocks local application startup, dependency readiness checks, queue creation/management, conversion, reporting or access to local history. Show the failure only as update-service status; do not confuse it with dependency readiness.
+- App Information shows DVC version, manually retrieved update status, registered tool versions and compatibility. No update-related notification or network activity is initiated on a later launch unless the user asks for it.
+- No forced or silent installation. Downloading does not close DVC; the user closes DVC and runs the installer.
 - Never install/apply an update while a queue is running, paused or interrupted, or while unfinished recovery data exists.
 - For an unstarted queue, use the normal unstarted Queue Export/Import facility before updating.
 - For an unfinished queue, offer an **Outstanding Work Export** containing Pending/unprocessed, Failed, Interrupted and Unavailable items, preserving source paths, original order and relevant queue settings. Exclude Cancelled items and completed items. On import into the new version, every exported item is treated as fresh work and reprocessed from the beginning; no checkpoint, intermediate, partial output or prior attempt state is migrated.
@@ -483,7 +514,7 @@ When every item reaches a terminal outcome, finalise the batch, persist the Queu
 - Do not alter/delete the original queue or recovery data until the export is successfully created and verified and completed-film records are safely persisted. If export or persistence fails, block update and preserve original data.
 - The update may proceed only after the user has resolved the unfinished queue through the defined export path (or explicitly discarded the unfinished batch after clear confirmation). Never silently discard recovery data. Export categories are exactly Pending/unprocessed, Failed, Interrupted and Unavailable; Cancelled and completed items are excluded.
 - In-place upgrade preserves Local AppData settings, completed history, Queue History, diagnostics and pending data. Recheck dependencies on next launch.
-- Update metadata/manifest authenticity, installer signature and download integrity must be researched and verified. Service timeout, proxy and offline behaviour must be non-blocking.
+- Verify the expected publisher signature on the installer before installation. A checksum alone is insufficient to establish authenticity. Manifest authenticity/trust, signing identity, key management and hosting details remain technical design/research matters; do not claim unverified guarantees. Service timeout, proxy and offline behaviour must be non-blocking.
 - Define application/data/checkpoint version compatibility; never silently reuse incompatible work. Do not promise cross-version checkpoint migration.
 
 ## 16. Installer and third-party tools
@@ -505,7 +536,7 @@ When every item reaches a terminal outcome, finalise the batch, persist the Queu
 - Per-film transient conversion logs and intermediates live with that film's working data. Retain failure/interruption diagnostics; remove them after successful commit/cleanup, subject to cleanup warnings.
 - Queue-level Activity/report data includes queue decisions and outcomes. Profile 8, unsupported, requirements-skipped and unavailable films do not create per-film conversion logs or performance measurements.
 - User-facing errors are concise; raw tool output is in diagnostics. Important failures remain visible when minimised; ordinary completion remains quiet.
-- Diagnostic export is a user-initiated ZIP of relevant logs, app details, tool versions/configuration and errors; exclude huge intermediates by default. User chooses whether to share.
+- **Export Diagnostic Report** is user-invoked and local. Before writing it, show its contents or categories for review and confirmation. It may contain DVC version/build, Windows/runtime information, relevant dependency names/versions, diagnostic timestamps/reason codes/messages/process outcomes and relevant stream/video-track inventory. Exclude source filenames/full paths, film titles and Windows usernames by default, including identifying values embedded in diagnostic messages, command details or tool output; exclude unrelated media-library information. Never include source media, credentials, access tokens or secrets. Any future identifying-information option must be separate, explicit and visible. The user may manually attach and email the report; DVC never sends email, launches an email client, uploads or otherwise transmits it.
 - Application logs have fixed 30-day retention. Failed/interrupted working data and recovery information are retained independently until safely discarded. Queue History retention is configured separately.
 
 ## 18. Data layout
@@ -546,8 +577,8 @@ Configuration backup is separate from unstarted Queue Export/Import and Outstand
 
 ## 20. Privacy and resource impact
 
--   No telemetry, usage tracking, accounts or cloud dependencies.
--   Network only for update checks and user-initiated downloads.
+-   No telemetry, usage tracking, diagnostic uploads, accounts or cloud dependencies.
+-   No startup update check, background polling or automatic metadata retrieval. Network access for release information and installer download occurs only after the user's separate explicit actions.
 -   Logs/diagnostics local unless user chooses to share.
 -   No sharing without explicit user action.
 -   No admin privileges for normal operation.
@@ -625,7 +656,7 @@ Implementation is staged to deliver a usable MEL application as soon as practica
 4. Implement the complete MEL conversion path against the unchanged PowerShell baseline.
 5. Implement MEL Conversion Validation, safe output publication, commit and cleanup.
 6. Implement WinForms UI and tray integration to deliver a usable MEL application. FEL is shown as **Not implemented yet / Skipped – Unsupported** until its later implementation.
-7. Implement the application update mechanism/service: asynchronous startup check, App Information status, authenticated metadata, installer download/integrity, update restrictions and Outstanding Work Export/import.
+7. Implement the offline-first application update service: user-invoked release check in App Information, separate explicit installer download, publisher-signature verification, update restrictions and Outstanding Work Export/import. No startup check, background polling, telemetry or automatic diagnostic transmission.
 8. Implement FEL conversion modules and processing path.
 9. Implement FEL validation and recovery testing against representative sources.
 
@@ -653,6 +684,8 @@ These are research/implementation questions, not permission to make unsupported 
 16. Duplicate filesystem identity support across Windows paths, mapped drives/UNC, junctions and symbolic links; machine-wide single-instance enforcement without cross-user data exposure.
 17. Versioned `.dvcbackup` schema migration, cross-PC restore, stable history record identifiers, merge semantics and transactional rollback.
 18. Define performance-estimate matching/sample thresholds and the exact agreed smoothing equation/example before implementation.
+19. Multiple video tracks and multiple Dolby Vision-bearing tracks in a source MKV: verify inventory-tool behavior, technical-property reporting and any future support requirements. The initial-release policy is fixed: any source with more than one video track is `Unavailable` with reason code `MultipleVideoTracksUnsupported`; do not select or convert a track.
+20. Verify the expected installer publisher signature and determine manifest trust, signing identity/key management and hosting requirements. Do not treat a checksum alone as authenticity evidence.
 
 ## 24. Explicit non-goals
 

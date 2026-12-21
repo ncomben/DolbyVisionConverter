@@ -290,6 +290,48 @@ This section records the current agreed C# direction. It intentionally differs f
 - Only targeted Recovery Validation of DVC's own interrupted conversion may validate a Profile 8 artifact, using the attempt's checkpoint/intermediate state. There is no general-purpose Full Validation or arbitrary-existing-MKV validator.
 - DVC is video-only and preserves every non-video stream and relevant container information present in the source. It does not select/filter/transform tracks.
 
+### Source analysis and unsupported input
+
+Before Dolby Vision sample extraction, inspect the source video-track
+inventory. The initial C# release supports exactly one video track. If
+more than one is present, do not choose by order, flags, names or
+metadata, and do not attempt conversion. Mark the item `Unavailable` with
+stable reason code `MultipleVideoTracksUnsupported`, show a clear
+explanation, record a reusable structured unsupported-input event, and
+continue the queue. Do not create a per-film conversion work directory
+or start conversion processes for that item. This applies even if a
+track appears to be the obvious primary or Dolby Vision track. The item
+remains eligible for Outstanding Work Export and may be retried as a new
+attempt in a future version.
+
+Record the video-track inventory and available codec, resolution, frame
+rate, bit depth/pixel format and Dolby Vision information, together with
+the inventory tool/version and detection details. The event is persisted
+locally and appears in queue-level Activity and the Queue Report; it is
+not transmitted automatically.
+
+### Diagnostics and offline-first updates
+
+Unsupported-input events use one reusable structured record with a
+stable reason code, timestamp, DVC version/build, detection outcome,
+technical properties/evidence and relevant tool/version details. The
+user may invoke **Export Diagnostic Report**. Show its contents/categories
+for review and confirmation; exclude source filenames/paths, film titles
+and Windows usernames by default, including values in diagnostic text or
+tool output. Never include source media, credentials, tokens or secrets.
+The export is local; DVC does not email, launch an email client, upload or
+transmit it automatically.
+
+DVC remains usable offline and performs no telemetry, usage analytics,
+startup update check, background polling or automatic metadata retrieval.
+Only explicit **Check for Updates** retrieves release information;
+**Download Installer** is a separate explicit action. The website/hosting
+may provide project/release information, release notes, a version/download
+manifest and installer packages without accounts. Update-service failure
+does not block local functionality. Verify the installer's expected
+publisher signature before installation. Manifest trust, signing identity,
+key management and hosting details remain research.
+
 ### Engine and validation operations
 
 Use a domain-neutral sequential pipeline engine, statically compiled step modules and shared process/logging/checkpoint/file/configuration/progress services. Keep the UI independent of engine lifetime.

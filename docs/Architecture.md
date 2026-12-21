@@ -37,7 +37,7 @@ Contain source analysis, extraction, Profile 7 demux/RPU preparation, MEL encodi
 
 ### Shared services
 
-Process runner, structured logging/activity, checkpoint and queue persistence, file/work-directory management, output publication, configuration/tool-path resolution, readiness checks, progress, cancellation coordination and sleep prevention.
+Process runner, structured logging/activity, checkpoint and queue persistence, file/work-directory management, output publication, configuration/tool-path resolution, readiness checks, progress, cancellation coordination, sleep prevention, local diagnostic-report export and the user-invoked update service.
 
 ## 4. Suggested solution structure
 
@@ -132,11 +132,14 @@ Recovery uses checkpoint/intermediate facts, not a general source-validation ent
 - For future FEL, observe VSPipe and FFmpeg independently, coordinate peer stop/failure, close pipes and reap both.
 - Distinguish user cancellation, process failure, app shutdown, pause request and environmental interruption.
 - Queue-level Activity is persisted with queue data under `%LOCALAPPDATA%\DolbyVisionConverter`. It records queue decisions such as Profile 8 skips and requirements skips. Such events do not create per-film conversion logs or conversion/performance records.
+- Unsupported source conditions use a reusable structured event, not condition-specific logging. Record stable reason code, timestamp, DVC version/build, detection outcome, relevant technical properties/evidence and tool/version information. Persist locally and include relevant events in queue-level Activity and Queue Reports. Do not transmit them automatically.
+- For multiple-video-track input, record the stream inventory and available codec, resolution, frame rate, bit depth/pixel format and Dolby Vision details, plus inventory-tool/version and detection evidence.
+- **Export Diagnostic Report** is an explicit local user action. Show report contents/categories for review and confirmation before writing. Exclude source filenames/full paths, film titles, Windows usernames and unrelated media-library information by default, including identifying values embedded in messages, command details or tool output; never include source media, credentials, access tokens or secrets. DVC does not email, launch an email client, upload or transmit the report.
 - Per-film conversion logs and performance measurements are limited to films that actually enter conversion processing, according to the Functional Requirements.
 
 ## 10. Readiness and queue behavior
 
-Queue creation/file addition is available regardless of readiness. At processing time, classify the source and decide its path. Profile 8 items remain processable without conversion dependencies. FEL is displayed as `Not implemented` until its implementation phase and is not reported as missing/incompatible. Once FEL exists, evaluate MEL/FEL readiness independently.
+Queue creation/file addition is available regardless of readiness. At processing time, inspect the video-track inventory before Dolby Vision sample extraction, then classify the source and decide its path. The initial release supports exactly one video track. More than one video track is unsupported regardless of order, flags or metadata: do not select a track or convert; mark the item `Unavailable` with reason code `MultipleVideoTracksUnsupported`, record the structured unsupported-input event, create no per-film conversion working directory and continue the queue. Profile 8 items remain processable without conversion dependencies. FEL is displayed as `Not implemented` until its implementation phase and is not reported as missing/incompatible. Once FEL exists, evaluate MEL/FEL readiness independently.
 
 If a dependency becomes unavailable during a queue, safely finish or interrupt the active step according to its failure class, then continue analysing subsequent items. Process films whose implemented path remains available; when a film requires the unavailable path, mark `Skipped – Requirements`, record the missing dependency and continue. Profile 8 remains `Already P8`. Do not silently switch encoders. User recheck/resume behavior follows the Functional Requirements.
 
@@ -148,9 +151,27 @@ Settings include CQ 22 and NVENC P7 as current defaults; VapourSynth threads def
 
 Same-session second launch foregrounds the existing instance. Another Windows user/session receives only a generic already-running message and exits. Do not use cross-session signalling or expose another user's data. The implementation must enforce appropriate per-user/session ACLs; a global mutex alone is not sufficient.
 
+### Offline-first update and About information
+
+DVC performs no telemetry, usage analytics, automatic diagnostic upload,
+startup update check or background update polling. It has no account or
+registration requirement and remains usable offline. The user may select
+**Check for Updates** in App Information; release lookup and **Download
+Installer** are separate explicit actions. Update-service failure cannot
+block local startup or application features. Verify the expected
+publisher signature before installation; a checksum alone is not
+authenticity evidence. Manifest trust, signing identity, key management
+and hosting remain research/design questions. App Information states
+DVC's independent operation and manual diagnostic-report sharing, and
+shows `[AUTHOR_SUPPORT_EMAIL — to be supplied]` and
+`[PROJECT_WEBSITE_URL — to be supplied]` until final details are provided.
+The project website/hosting may provide project and release information,
+release notes, a current-version/download manifest and installer
+packages; no user account is required.
+
 ## 12. Testing and parity
 
-Test pipeline ordering/conditions, MEL-first unsupported-FEL handling, P8 short-circuit, queue-only P8 behavior, dependency changes, process stdout/stderr and exit handling, pause/terminate, checkpoint corruption/invalidation, source identity mutation, publication races, crashes at each transaction boundary, Recovery Validation, cleanup failure, UI minimisation, single-instance isolation and sleep-prevention lifecycle.
+Test pipeline ordering/conditions, MEL-first unsupported-FEL handling, P8 short-circuit, multiple-video-track unsupported handling and event contents, queue-only P8 behavior, dependency changes, process stdout/stderr and exit handling, pause/terminate, checkpoint corruption/invalidation, source identity mutation, publication races, crashes at each transaction boundary, Recovery Validation, cleanup failure, diagnostic-report privacy/review, offline/update-service failure behavior, UI minimisation, single-instance isolation and sleep-prevention lifecycle.
 
 Compare the initial MEL conversion content/commands with the unchanged PowerShell baseline on representative MEL samples. FEL parity is not a gate for the MEL release and is assessed only when FEL is implemented. Record intentional deviations, especially Profile 8 skip behavior and safer output publication. Historical PowerShell behavior must not be rewritten to match the C# design.
 

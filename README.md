@@ -104,6 +104,15 @@ sources:
     data collection. Only DVC recovery of its own interrupted conversion
     may perform targeted Recovery Validation.
 
+The initial release supports source MKVs containing exactly one video
+track. A source with multiple video tracks is marked **Unavailable** with
+reason code `MultipleVideoTracksUnsupported`; DVC does not choose a track
+or attempt conversion. It records the video-track inventory and available
+technical details in queue-level Activity and the Queue Report, creates
+no per-film conversion work directory, and continues with the next item.
+Unavailable items remain eligible for Outstanding Work Export and a
+future version may allow a linked retry.
+
 The intended output naming convention is `<source name>_P8.mkv`, placed
 alongside the source MKV.
 
@@ -150,10 +159,13 @@ The project will be developed with the following priorities:
 
 ## Project Status
 
-DVC is currently in the requirements and design stage. The initial Codex
-audit identified policy conflicts and open decisions. Those decisions
-have now been reviewed and consolidated into the functional
-specification. The second Codex audit identified stale target-design documents and several operational details. The revised document set now aligns the architecture, pipeline target design and implementation plan with the MEL-first release, the absence of general-purpose Full Validation, and the approved output publication/recovery transaction. A further consistency/technical audit is required before implementation; it must identify remaining contradictions, omissions, technical risks and unsupported assumptions, and must not implement the application.
+DVC is in the requirements and design stage. The existing PowerShell
+workflow remains unchanged and is the behavioral reference for initial
+MEL parity. The C# application is not yet implemented. The initial release
+is MEL-first, does not convert Profile 8 sources, and treats multi-video
+track MKVs as unsupported input. Technical research and implementation
+verification remain required for the items identified in the Functional
+Requirements.
 
 The existing PowerShell conversion workflow remains unchanged and is
 the behavioural reference for the initial MEL implementation. MEL will
@@ -170,6 +182,26 @@ Unavailable items. Cancelled and completed items are excluded. Exported
 items are reprocessed from the beginning in the new version; no
 checkpoint, intermediate or prior attempt state is migrated. Completed
 films and their history/report data are preserved.
+
+Update checks occur only when the user selects **Check for Updates** in
+App Information; installer download requires a separate **Download
+Installer** action. The application remains usable offline, and
+update-service failure does not block local operation.
+
+## Privacy and diagnostics
+
+DVC operates independently. It does not automatically transmit telemetry,
+usage information or diagnostic reports. Users may select **Export
+Diagnostic Report**, review and confirm its contents, and email the export
+manually to the author. Reports exclude source filenames/paths, film
+titles and Windows usernames by default, including values embedded in
+diagnostic messages or tool output. They never contain media, credentials,
+access tokens or secrets. DVC does not send email, launch an email client,
+upload reports or transmit diagnostics automatically.
+
+Support email: `[AUTHOR_SUPPORT_EMAIL — to be supplied]`
+
+Project website: `[PROJECT_WEBSITE_URL — to be supplied]`
 
 No feature should be considered implemented or supported solely because
 it appears in this README. The detailed functional specification and

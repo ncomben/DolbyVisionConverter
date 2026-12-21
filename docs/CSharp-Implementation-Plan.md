@@ -79,10 +79,10 @@ Use dummy modules and synthetic processes to test stdout/stderr draining, exit c
 1. **Engine contracts/common abstractions:** domain-neutral step, pipeline, state, event, persistence and service contracts only.
 2. **Engine/infrastructure:** process runner, logging/queue Activity, checkpoints, recovery, sequential queue orchestration, settings/configuration and persistence.
 3. **Dummy-step verification:** synthetic process, cancellation, crash, invalidation, publication transaction and recovery tests.
-4. **MEL conversion path:** implement source analysis and the audited MEL command sequence against the unchanged PowerShell baseline. Do not implement FEL yet.
+4. **Source analysis and MEL conversion path:** inspect video-track inventory first; mark any multi-video-track source `Unavailable` with `MultipleVideoTracksUnsupported`, record the generic event and continue without conversion work. For supported single-video-track MEL inputs, implement source analysis and the audited MEL command sequence against the unchanged PowerShell baseline. Do not implement FEL yet.
 5. **MEL Conversion Validation/finalization:** source/output checks, temporary MKV beside source, atomic no-overwrite publication, durable commit and success-gated cleanup.
 6. **WinForms UI/tray:** deliver a usable MEL application. FEL is clearly shown as `Not implemented` / `Skipped – Unsupported`.
-7. **Application update mechanism/service:** asynchronous startup check, App Information, installer download/integrity, update restrictions and Queue/Outstanding Work Export/Import.
+7. **Offline-first update and diagnostics UI/service:** App Information with explicit Check for Updates, separate Download Installer action, publisher-signature verification, local reviewed Export Diagnostic Report, update restrictions and Queue/Outstanding Work Export/Import. No startup check, background polling, telemetry or automatic diagnostic transmission.
 8. **FEL processing:** only after the MEL application, UI and update mechanism are operational; implement replaceable FelBaker/VapourSynth path and independent VSPipe/FFmpeg child coordination.
 9. **FEL validation/recovery:** research and test against representative FEL sources; do not make FEL parity a gate for MEL release.
 
@@ -92,9 +92,16 @@ Use dummy modules and synthetic processes to test stdout/stderr draining, exit c
 - Until FEL implementation, report FEL as `Not implemented`, separately from dependency status. MEL remains usable when MEL requirements pass.
 - If a dependency becomes unavailable during a queue, safely finish/interrupt active work, continue analysing subsequent items, process items whose implemented path remains available and mark items requiring the unavailable path `Skipped – Requirements`. P8 still skips normally. Never silently change encoder.
 - Persist queue-level Activity under `%LOCALAPPDATA%\DolbyVisionConverter`; P8 and requirements skip events appear there and in Queue Report but do not create per-film conversion logs/history/performance records.
+- Inspect video-track inventory before Dolby Vision sample extraction. Multiple-video-track sources are always `Unavailable` with `MultipleVideoTracksUnsupported`; do not select a track or attempt conversion, create no per-film work directory, record a generic structured unsupported-input event and continue the queue. Include track inventory, available technical properties and tool/version in the event.
+- Verify that multiple-video-track handling creates no per-film directory and starts no conversion process, records the expected event and Queue Report outcome, and allows the next queue item to proceed.
+- Store unsupported-input events locally with stable reason code, timestamp, DVC version/build, detection outcome, evidence, technical properties and relevant tool versions. Include applicable events in queue Activity/Queue Reports; do not transmit them automatically.
+- Export Diagnostic Report is user-invoked and local. Present report contents/categories for review and confirmation; exclude source filenames/paths, titles and Windows usernames by default, and never include media, credentials, tokens or secrets. DVC never sends email, opens an email client or uploads reports.
+- Verify diagnostic-report review and privacy filtering, offline startup without update-service access, explicit-only release lookup, separate download consent, and update-service failure isolation. Verify publisher-signature rejection/acceptance behavior without assuming an unverified signing implementation.
 - Pause finishes the current step and child processes, saves checkpoint and pauses before the next step. Display `Pausing after current step`; Terminate is the explicit active-step stop.
 - Before retries, inspect checkpoint/output, reuse only complete valid artifacts, quarantine incomplete/corrupt intermediates and restart only the affected stage. Two additional attempts for safely retryable transient failures. Never automatically retry genuine Conversion Validation integrity failure. If Recovery Validation identifies a corrupt/incomplete intermediate, quarantine and restart that stage; if cause is uncertain, preserve evidence and ask the user.
 - Same-session second launch foregrounds existing DVC. Another Windows user/session exits with a generic message; no cross-session signalling or data exposure.
+- DVC remains usable offline and performs no telemetry, startup update check, background polling or automatic update metadata retrieval. Check for Updates and Download Installer are separate user actions. Update-service failure cannot block local functionality.
+- Verify the expected publisher signature before installer execution. A checksum alone is insufficient; manifest trust, signing identity, key management and hosting remain unresolved research.
 
 ## 8. Preserve behavior while recording intentional deviations
 
@@ -117,6 +124,8 @@ Do not change the PowerShell script to resemble the C# design. Do not claim FEL 
 - Source file read consistency/race limits under the accepted path/size/last-write identity policy; do not add hashing without approval.
 - Stage-specific transient/permanent/environmental error classification and safe retry-delay policy.
 - Tool versions, version detection, executable discovery and installer/update authenticity/integrity.
+- Video-track inventory behavior and properties on representative MKVs, including multiple Dolby Vision-bearing tracks. Initial-release unsupported behavior is fixed and must not be changed by this research.
+- Expected installer publisher signature, manifest trust, signing identity, key management and hosting; do not invent cryptographic implementation details.
 - Per-volume storage measurement/estimation and temporary output space requirements.
 - Pipeline/checkpoint/data schema versioning and compatibility/migration window.
 
@@ -131,4 +140,6 @@ Implement and test these behaviors as part of queue/persistence, recovery, repor
 3. Keep Failed/Unavailable historical outcomes immutable. Implement explicit path correction/retry as a new traceable attempt; recheck source identity and requirements, and reuse only trusted recovery artifacts. Outstanding Work Export includes Pending/unprocessed, Failed, Interrupted and Unavailable; excludes Cancelled and completed items.
 4. Model Pause, Terminate/Interrupted, Cancel and abnormal shutdown distinctly. Cancel applies to the active film only; durably commit its cancellation report/diagnostics, clean disposable intermediates, then continue the queue. Cancelled items are not resumable or exported. Test that Terminate preserves recovery, Cancel does not, and pause occurs only between completed steps.
 5. Persist Profile 8 source-analysis diagnostics in queue-level Activity, including command outcome and malformed/unrecognised output, without creating a per-film conversion log or work directory.
+6. Treat any multiple-video-track source as `Unavailable` with `MultipleVideoTracksUnsupported`; record generic unsupported-input events, do not create per-film work data or run conversion processes, and continue the queue.
+7. Provide local user-reviewed Export Diagnostic Report and offline-first, explicit update checking/download with installer publisher-signature verification. Never transmit reports automatically.
 
